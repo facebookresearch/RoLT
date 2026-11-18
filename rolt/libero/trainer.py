@@ -56,7 +56,7 @@ class LiberoArguments:
 def resolve_resume(training_args) -> str | None:
     """``resume_from_checkpoint: true`` resumes from the newest checkpoint if there is one, else starts fresh."""
     requested = training_args.resume_from_checkpoint
-    if requested in (None, False):
+    if requested in (None, False) or str(requested).lower() == "false":
         return None
     if isinstance(requested, str) and requested.lower() != "true":
         return requested
