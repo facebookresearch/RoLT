@@ -3,8 +3,9 @@
 Runs in the serving environment; the simulator clients (scripts/eval_robotwin.py, scripts/eval_gr1.py) connect over a
 Unix socket. Request: {"image_bytes": [raw RGB bytes], "shapes": [[h, w], ...], "instruction": str, "prefix"?: str};
 reply: (text, generated tokens, seconds of the batched call). Every request queued when a batch starts is generated
-together. Decoding is greedy under the plan grammar (after a forced start "prefix": whole keyframes only), with the LM head
-pruned to the plan alphabet and CUDA graphs for the LLM only.
+together. Decoding is greedy under the plan grammar (after a forced start "prefix": whole keyframes only). Engine settings
+follow the reported runs per benchmark: RoboTwin with the LM head pruned to the plan alphabet, LLM CUDA graphs up to 2048
+tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences.
 
   python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock
 """
@@ -49,7 +50,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--socket", required=True)
-    ap.add_argument("--max_batch", type=int, default=3, help="max concurrent sequences (vLLM max_num_seqs)")
+    ap.add_argument("--max_batch", type=int, default=None,
+                    help="max concurrent sequences (vLLM max_num_seqs); default RoboTwin 3, GR-1 32")
     ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
     a = ap.parse_args()
     emb = embodiments.from_checkpoint(a.ckpt)
@@ -57,12 +59,18 @@ def main() -> int:
     pixels = emb.img_size * emb.img_size
     size = {"shortest_edge": pixels, "longest_edge": pixels}
     processor = AutoProcessor.from_pretrained(a.ckpt, size=size)
-    tok = processor.tokenizer
-    allowed = sorted({i for s in PLAN_STRINGS for i in tok(s, add_special_tokens=False)["input_ids"]} | set(STOP_IDS))
-    prune_lm_head(allowed)
+    robotwin = emb.name == "robotwin"
+    if a.max_batch is None:
+        a.max_batch = 3 if robotwin else 32
+    allowed, extra = None, {}
+    if robotwin:
+        tok = processor.tokenizer
+        allowed = sorted({i for s in PLAN_STRINGS for i in tok(s, add_special_tokens=False)["input_ids"]} | set(STOP_IDS))
+        prune_lm_head(allowed)
+        extra["compilation_config"] = {"max_cudagraph_capture_size": 2048}
     llm = LLM(model=a.ckpt, dtype="bfloat16", max_model_len=4096, gpu_memory_utilization=a.gpu_mem,
               limit_mm_per_prompt={"image": n_images}, mm_processor_kwargs={"size": size}, max_num_seqs=a.max_batch,
-              enable_prefix_caching=True, seed=0, compilation_config={"max_cudagraph_capture_size": 2048})  # fmt: skip
+              enable_prefix_caching=True, seed=0, **extra)  # fmt: skip
     whole, kf = plan.grammar(emb.spec, emb.n_joints, emb.horizon)
     params = SamplingParams(temperature=0.0, max_tokens=max(emb.max_new_tokens, 512), stop_token_ids=STOP_IDS,
                             skip_special_tokens=True, seed=0, allowed_token_ids=allowed,
