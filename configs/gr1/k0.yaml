@@ -1,0 +1,30 @@
+# RoLT on RoboCasa GR-1, K=0. 4 GPUs x 64 per GPU = global batch 256 (one pass over 6.02M frames).
+# warmup_steps < 1 is a ratio of max_steps (2352 steps).
+embodiment: gr1
+model_id: Qwen/Qwen3.5-4B
+pack_dir: data/gr1_pack
+video_root: data/gr1
+sampling: per_dataset
+sampler: stratified
+
+output_dir: outputs/gr1_k0
+max_steps: 23516
+per_device_train_batch_size: 64
+gradient_accumulation_steps: 1
+learning_rate: 2.5e-5
+warmup_steps: 0.1
+save_steps: 1200
+lr_scheduler_type: cosine
+weight_decay: 1.0e-10
+max_grad_norm: 1.0
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs: {use_reentrant: false}
+dataloader_num_workers: 16
+dataloader_prefetch_factor: 4
+logging_steps: 10
+save_only_model: false
+save_total_limit: 15
+resume_from_checkpoint: true
+report_to: ["tensorboard"]
+seed: 42

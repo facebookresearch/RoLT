@@ -1,0 +1,5 @@
+# RoboTwin 2.0 simulator side of evaluation (python 3.10, x86): install RoboTwin itself per docs/robotwin.md
+# (commit bf44be51cf5717a5595ce59447f2cf5263d2aa95: sapien 3.0.0b1, mujoco 3.2.3, CuRobo), then:
+torch==2.6.0
+numpy
+pillow

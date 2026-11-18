@@ -1,0 +1,11 @@
+# LIBERO simulator side of scripts/eval_libero.py (python 3.10). Install LIBERO itself from source:
+#   git clone https://github.com/Lifelong-Robot-Learning/LIBERO && pip install -e LIBERO
+robosuite==1.4.0
+mujoco==3.2.3
+bddl==1.0.1
+numpy<2
+scipy
+pillow
+pyyaml
+torch  # LIBERO loads its initial states with torch.load
+gym==0.25.2

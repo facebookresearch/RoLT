@@ -1,0 +1,121 @@
+"""vLLM plan server for the RoboTwin 2.0 and GR-1 checkpoints.
+
+Runs in the serving environment; the simulator clients (scripts/eval_robotwin.py, scripts/eval_gr1.py) connect over a
+Unix socket. Request: {"image_bytes": [raw RGB bytes], "shapes": [[h, w], ...], "instruction": str, "prefix"?: str};
+reply: (text, generated tokens, seconds of the batched call). Every request queued when a batch starts is generated
+together. Decoding is greedy under the plan grammar (after a forced start "prefix": whole keyframes only), with the LM head
+pruned to the plan alphabet and CUDA graphs for the LLM only.
+
+  python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import queue
+import sys
+import threading
+import time
+from multiprocessing.connection import Listener
+from pathlib import Path
+
+# in-process engine: the LM-head patch must apply to the process that runs the model
+os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from PIL import Image  # noqa: E402
+from rolt.robots import embodiments, plan  # noqa: E402
+from rolt.robots.lm_head_prune import install as prune_lm_head  # noqa: E402
+from transformers import AutoProcessor  # noqa: E402
+from vllm import LLM, SamplingParams  # noqa: E402
+from vllm.sampling_params import StructuredOutputsParams  # noqa: E402
+
+STOP_IDS = [248046, 248044]
+PLAN_STRINGS = [str(d) for d in range(10)] + ["-", " -", " ", ";", "; ", "|", " |", "=", " =", "open", " open", "close",
+                                              " close", "idle", " idle"]  # fmt: skip
+
+
+def chat_prompt(processor, system_prompt: str, instruction: str, n_images: int) -> str:
+    msgs = [
+        {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
+        {"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": instruction}]},
+    ]
+    return processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False,
+                                         add_vision_id=True)  # fmt: skip
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--socket", required=True)
+    ap.add_argument("--max_batch", type=int, default=3, help="max concurrent sequences (vLLM max_num_seqs)")
+    ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
+    a = ap.parse_args()
+    emb = embodiments.from_checkpoint(a.ckpt)
+    n_images = len(emb.cameras) * emb.history
+    pixels = emb.img_size * emb.img_size
+    size = {"shortest_edge": pixels, "longest_edge": pixels}
+    processor = AutoProcessor.from_pretrained(a.ckpt, size=size)
+    tok = processor.tokenizer
+    allowed = sorted({i for s in PLAN_STRINGS for i in tok(s, add_special_tokens=False)["input_ids"]} | set(STOP_IDS))
+    prune_lm_head(allowed)
+    llm = LLM(model=a.ckpt, dtype="bfloat16", max_model_len=4096, gpu_memory_utilization=a.gpu_mem,
+              limit_mm_per_prompt={"image": n_images}, mm_processor_kwargs={"size": size}, max_num_seqs=a.max_batch,
+              enable_prefix_caching=True, seed=0, compilation_config={"max_cudagraph_capture_size": 2048})  # fmt: skip
+    whole, kf = plan.grammar(emb.spec, emb.n_joints, emb.horizon)
+    params = SamplingParams(temperature=0.0, max_tokens=max(emb.max_new_tokens, 512), stop_token_ids=STOP_IDS,
+                            skip_special_tokens=True, seed=0, allowed_token_ids=allowed,
+                            structured_outputs=StructuredOutputsParams(regex=whole))  # fmt: skip
+    params_cont = params.clone()
+    params_cont.structured_outputs = StructuredOutputsParams(regex=f"{kf}(; {kf})*")
+
+    requests: queue.Queue = queue.Queue()
+
+    def serve(conn) -> None:
+        while True:
+            try:
+                msg = conn.recv()
+            except (EOFError, OSError):
+                return
+            done, slot = threading.Event(), {}
+            requests.put((msg, slot, done))
+            done.wait()
+            conn.send(slot["out"])
+
+    def accept(listener) -> None:
+        while True:
+            threading.Thread(target=serve, args=(listener.accept(),), daemon=True).start()
+
+    if os.path.exists(a.socket):
+        os.remove(a.socket)
+    listener = Listener(a.socket, family="AF_UNIX", backlog=128)
+    threading.Thread(target=accept, args=(listener,), daemon=True).start()
+    Path(a.socket + ".ready").touch()
+    print(f"[serve_robots] {a.ckpt} ({emb.name}): {n_images} images, ready on {a.socket}", flush=True)
+    while True:
+        batch = [requests.get()]
+        while len(batch) < a.max_batch:
+            try:
+                batch.append(requests.get_nowait())
+            except queue.Empty:
+                break
+        reqs, plist = [], []
+        for m, _, _ in batch:
+            ims = [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(m["shapes"], m["image_bytes"])]
+            pre = m.get("prefix") or ""
+            if pre and not pre.endswith("; "):
+                raise ValueError(f"forced start must end with '; ': {pre[-20:]!r}")
+            reqs.append({"prompt": chat_prompt(processor, emb.system_prompt, m["instruction"], len(ims)) + pre,
+                         "multi_modal_data": {"image": ims if len(ims) > 1 else ims[0]}})  # fmt: skip
+            plist.append(params_cont if pre else params)
+        t0 = time.time()
+        outs = llm.generate(reqs, plist, use_tqdm=False)
+        dt = time.time() - t0
+        for (_, slot, done), o in zip(batch, outs):
+            slot["out"] = (o.outputs[0].text, len(o.outputs[0].token_ids), dt)
+            done.set()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

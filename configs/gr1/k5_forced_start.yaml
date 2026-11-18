@@ -1,0 +1,32 @@
+# Forced-start fine-tune of the GR-1 K=0 model (K ~ U[1, 6] on half the samples); evaluated with plan-ahead K=5.
+# 4 GPUs x 64 per GPU = global batch 256.
+embodiment: gr1
+model_id: outputs/gr1_k0/final
+pack_dir: data/gr1_pack
+video_root: data/gr1
+sampling: per_dataset
+sampler: stratified
+forced_start_max: 6
+forced_start_prob: 0.5
+
+output_dir: outputs/gr1_k5_forced_start
+max_steps: 7055
+per_device_train_batch_size: 64
+gradient_accumulation_steps: 1
+learning_rate: 2.5e-5
+warmup_steps: 100
+save_steps: 1200
+lr_scheduler_type: cosine
+weight_decay: 1.0e-10
+max_grad_norm: 1.0
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs: {use_reentrant: false}
+dataloader_num_workers: 16
+dataloader_prefetch_factor: 4
+logging_steps: 10
+save_only_model: false
+save_total_limit: 15
+resume_from_checkpoint: true
+report_to: ["tensorboard"]
+seed: 42

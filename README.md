@@ -1,0 +1,102 @@
+# RoLT: Robot Learning with Text
+
+RoLT fine-tunes a vision-language model (Qwen3.5-4B) to write the robot's next motion as **text**: a compact plan of
+keyframes (step count + target values) chosen so that linear interpolation between them stays within a tolerance of the
+demonstrated trajectory. Plans are decoded greedily under a grammar and executed by the robot.
+
+This repository reproduces training and evaluation of the best models on three benchmarks, each in two settings:
+
+- **K=0:** each plan is executed whole; the robot waits while the next plan is generated.
+- **K>0 (real time):** the next plan is requested K control steps before the current one ends, so the robot never
+  waits. The K steps already committed are given to the model as a **forced start** of its answer and it writes the
+  continuation. The K>0 model is the K=0 model fine-tuned with forced-start samples.
+
+| Benchmark | Protocol | K=0 | K>0 (forced start) |
+|---|---|---|---|
+| LIBERO | 4 suites x 10 tasks x 50 initial states (2,000 episodes) | **98.86%** (`rolt-libero-k0`) | **98.97%** at K=2 (`rolt-libero-k2`) |
+| RoboTwin 2.0 | official: 50 tasks x {clean, randomized} x 100 seeds (10,000 episodes) | **87.8%** (`rolt-robotwin-k0`) | **88.4%** at K=3 (`rolt-robotwin-k3`) |
+| RoboCasa GR-1 | StarVLA protocol: 24 tasks x 50 episodes x 3 fixed scene sets (3,600 episodes) | **57.3%** (`rolt-gr1-k0`) | **60.7%** at K=5 (`rolt-gr1-k5`) |
+
+All numbers: greedy decoding, bf16, vLLM 0.23.
+
+## Repository layout
+
+```
+configs/{libero,robotwin,gr1}/       one YAML per setting (K=0 and the K>0 forced-start fine-tune)
+rolt/libero/                         LIBERO: dataset, plan codec + grammar, collator, model, Muon, trainer, evaluator,
+                                     vLLM LM-head pruning, socket IPC
+rolt/robots/                         RoboTwin 2.0 + GR-1: dataset, plan codec + grammar, embodiments, packing collator,
+                                     FSDP2 trainer, Muon, vLLM LM-head pruning, policies (plan-ahead, forced start)
+scripts/train_libero.py              LIBERO training (torchrun)
+scripts/serve_libero.py              LIBERO vLLM plan server (started by eval_libero.py)
+scripts/eval_libero.py               LIBERO closed-loop evaluation
+scripts/prepare_robotwin.py          RoboTwin training pack from the LeRobot release
+scripts/prepare_gr1.py               GR-1 training pack from the LeRobot release
+scripts/train_robots.py              RoboTwin / GR-1 training (torchrun)
+scripts/serve_robots.py              RoboTwin / GR-1 vLLM plan server
+scripts/eval_robotwin.py             RoboTwin 2.0 closed-loop evaluation (official protocol)
+scripts/eval_gr1.py                  RoboCasa GR-1 closed-loop evaluation (StarVLA protocol)
+docs/{libero,robotwin,gr1}.md        install, data, training, evaluation and expected results per benchmark
+requirements/                        train / serve / per-simulator requirements
+```
+
+The LIBERO and robot libraries are kept separate on purpose: each matches the code that trained its checkpoints.
+
+## Environments
+
+| Purpose | Python | Key packages |
+|---|---|---|
+| Training | 3.10 | torch 2.6.0, transformers 5.18.0, trl 0.29.1, accelerate 1.5.2, flash-attn 2.7.4.post1 (robots), lerobot 0.3.3 (LIBERO) |
+| vLLM serving (evaluation) | 3.12 | vllm 0.23.0, transformers 5.14.1 |
+| LIBERO simulator | 3.10 | LIBERO, robosuite 1.4.0, mujoco 3.2.3 |
+| RoboTwin 2.0 simulator | 3.10 | RoboTwin 2.0, sapien 3.0.0b1 (x86 only), mujoco 3.2.3, CuRobo |
+| RoboCasa GR-1 simulator | 3.11 | robocasa 1.0.1, robosuite 1.5.2, mujoco 3.3.1, StarVLA GR-1 harness |
+
+The vLLM server runs in its own environment and talks to the simulator processes over a Unix socket.
+
+Troubleshooting the serving environment (seen on hosts whose CUDA install lacks headers or whose cuBLAS is not loaded
+globally; not needed on a standard CUDA 13 setup): if vLLM fails with `cuda_runtime.h: No such file or directory` while
+compiling a FlashInfer sampling kernel, set `VLLM_USE_FLASHINFER_SAMPLER=0` (greedy decoding is unaffected) or point
+`CUDA_HOME` at a full CUDA toolkit; if it fails with `undefined symbol: cublasGemmEx`, preload the pip cuBLAS libraries
+(`LD_PRELOAD=<venv>/lib/python3.12/site-packages/nvidia/cu13/lib/libcublas.so.13:...libcublasLt.so.13`).
+
+## Quick start
+
+```bash
+# LIBERO, K=0 model, evaluated at K=0
+python scripts/eval_libero.py --model checkpoints/rolt-libero-k0 --server_python envs/serve/bin/python
+# LIBERO, K=2 model, real-time plan-ahead with forced start
+python scripts/eval_libero.py --model checkpoints/rolt-libero-k2 --server_python envs/serve/bin/python \
+    --plan_ahead 2 --plan_ahead_prefix
+```
+
+See `docs/libero.md`, `docs/robotwin.md` and `docs/gr1.md` for data preparation, the training commands of each
+setting (GPU counts, per-GPU batch and gradient accumulation; keep the global batch when changing the GPU count) and
+the evaluation commands.
+
+## Checkpoints
+
+Each checkpoint is a Hugging Face directory (`model.safetensors`, config, tokenizer / processor, `dataset_stats.json`).
+`dataset_stats.json` is required: it holds the plan format and normalization settings the evaluators read.
+
+| Name | Benchmark | Setting | Initialized from |
+|---|---|---|---|
+| `rolt-libero-k0` | LIBERO | K=0 | Qwen/Qwen3.5-4B |
+| `rolt-libero-k2` | LIBERO | K=2 forced start | `rolt-libero-k0` |
+| `rolt-robotwin-k0` | RoboTwin 2.0 | K=0 | Qwen/Qwen3.5-4B |
+| `rolt-robotwin-k3` | RoboTwin 2.0 | K=3 forced start | `rolt-robotwin-k0` |
+| `rolt-gr1-k0` | RoboCasa GR-1 | K=0 | Qwen/Qwen3.5-4B |
+| `rolt-gr1-k5` | RoboCasa GR-1 | K=5 forced start | `rolt-gr1-k0` |
+
+## License
+
+See `LICENSE` and `NOTICE`. Parts of the LIBERO code derive from NVlabs VLA-0 and vla0-trl (CC BY-NC 4.0).
+
+## Citation
+
+```bibtex
+@misc{rolt,
+  title  = {RoLT: Robot Learning with Text},
+  year   = {2026}
+}
+```
