@@ -50,7 +50,7 @@ The LIBERO and robot libraries are kept separate on purpose: each matches the co
 | vLLM serving (evaluation) | 3.12 | vllm 0.23.0, transformers 5.14.1 |
 | LIBERO simulator | 3.10 | LIBERO, robosuite 1.4.0, mujoco 3.2.3 |
 | RoboTwin 2.0 simulator | 3.10 | RoboTwin 2.0, sapien 3.0.0b1 (x86 only), mujoco 3.2.3, CuRobo |
-| RoboCasa GR-1 simulator | 3.11 | robocasa 1.0.1, robosuite 1.5.2, mujoco 3.3.1, StarVLA GR-1 harness |
+| RoboCasa GR-1 simulator | 3.10 | robosuite v1.5.1, robocasa-gr1-tabletop-tasks (`4840e671`), mujoco 3.2.6, StarVLA GR-1 client code |
 
 The vLLM server runs in its own environment and talks to the simulator processes over a Unix socket.
 
@@ -74,6 +74,30 @@ See `docs/libero.md`, `docs/robotwin.md` and `docs/gr1.md` for data preparation,
 setting (GPU counts, per-GPU batch and gradient accumulation; keep the global batch when changing the GPU count) and
 the evaluation commands.
 
+## DFlash speculative decoding (optional, faster inference)
+
+Both plan servers take `--draft <dflash draft>`: DFlash speculative decoding with a small draft model trained for the
+checkpoint (15 drafted tokens per step, verified greedily by the full model). Accuracy stays at the level of decoding
+without the draft; the plan servers then also switch to the settings DFlash needs (FlashAttention 2, Triton
+linear-attention kernel, prefix caching off for the robot server).
+
+```bash
+python scripts/eval_libero.py --model <ckpt> --draft <draft> --server_python envs/serve/bin/python --plan_ahead 2 --plan_ahead_prefix
+python scripts/serve_robots.py --ckpt checkpoints/rolt-robotwin-k3 --draft checkpoints/rolt-robotwin-k3-dflash --socket /tmp/rolt_rt.sock
+```
+
+Measured with this code (full protocols, greedy, bf16, vLLM 0.23):
+
+| Benchmark | Plan length | Generation per plan, no draft → DFlash | Accuracy with DFlash | Without |
+|---|---|---|---|---|
+| RoboTwin 2.0, K=3 forced start (H100, closed loop) | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.9% | 88.8% |
+| RoboCasa GR-1, K=5 forced start (H100, closed loop) | ~90 tokens | 494 → 299 ms (median), 1.7× | 59.2% | 59.9% |
+| LIBERO, K=2 forced start (A100; the 1,500-step fine-tune `fs3_ft` and its draft) | ~25 tokens | ~233 → ~212 ms, 1.1× | 98.6% | 98.6% |
+
+DFlash pays off for long plans (RoboTwin, GR-1). On LIBERO most of the time is the image prefill, which DFlash does not
+shorten. Every evaluator reports per-request generation times (LIBERO: `summary.json`; RoboTwin: `episodes/*.policy.jsonl`;
+GR-1: `logs/*.plans.jsonl`).
+
 ## Checkpoints
 
 Each checkpoint is a Hugging Face directory (`model.safetensors`, config, tokenizer / processor, `dataset_stats.json`).
@@ -87,6 +111,14 @@ Each checkpoint is a Hugging Face directory (`model.safetensors`, config, tokeni
 | `rolt-robotwin-k3` | RoboTwin 2.0 | K=3 forced start | `rolt-robotwin-k0` |
 | `rolt-gr1-k0` | RoboCasa GR-1 | K=0 | Qwen/Qwen3.5-4B |
 | `rolt-gr1-k5` | RoboCasa GR-1 | K=5 forced start | `rolt-gr1-k0` |
+
+Optional DFlash drafts (`config.json` + `model.safetensors`, ~1.2 GB each), self-distilled onto the checkpoint they serve
+from the public z-lab Qwen3.5-4B-DFlash draft:
+
+| Name | Serves |
+|---|---|
+| `rolt-robotwin-k3-dflash` | `rolt-robotwin-k3` |
+| `rolt-gr1-k5-dflash` | `rolt-gr1-k5` |
 
 ## License
 
