@@ -7,9 +7,11 @@ Runs in the simulator environment and starts ``scripts/serve_libero.py`` with th
 
     python scripts/eval_libero.py --model <ckpt> --server_python <serve-venv>/bin/python                # K=0
     python scripts/eval_libero.py --model <ckpt> --server_python ... --plan_ahead 2 --plan_ahead_prefix  # K=2
+    add --draft <dflash draft> for DFlash speculative decoding
 
 Several GPUs: ``torchrun --nproc-per-node N scripts/eval_libero.py ...`` shards tasks over ranks (one server per GPU).
-Results: <log_dir>/<suite>/<task>/results.json and <log_dir>/summary.json (per-suite and overall success rates).
+Results: <log_dir>/<suite>/<task>/results.json and <log_dir>/summary.json (per-suite and overall success rates, and the
+per-request generation latency).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--log_dir", default=None, help="default: outputs/eval_libero/<checkpoint name>_k<K>")
     p.add_argument("--server_python", default=os.environ.get("ROLT_SERVE_PYTHON", sys.executable))
     p.add_argument("--gpu_mem", type=float, default=0.4, help="vLLM gpu_memory_utilization")
+    p.add_argument("--draft", default=None, help="DFlash draft trained for --model (speculative decoding)")
     return p.parse_args()
 
 
@@ -43,7 +46,7 @@ def start_server(args: argparse.Namespace, gpu: str, sock: str, log_path: str) -
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["CUDA_VISIBLE_DEVICES"] = gpu
     cmd = [args.server_python, str(REPO / "scripts" / "serve_libero.py"), "--model", args.model, "--socket", sock,
-           "--gpu_mem", str(args.gpu_mem)]  # fmt: skip
+           "--gpu_mem", str(args.gpu_mem)] + (["--draft", args.draft] if args.draft else [])  # fmt: skip
     log = open(log_path, "w")
     proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     while "[rolt] server ready" not in Path(log_path).read_text():
@@ -51,6 +54,19 @@ def start_server(args: argparse.Namespace, gpu: str, sock: str, log_path: str) -
             raise RuntimeError(f"server exited with {proc.returncode}; see {log_path}")
         time.sleep(5)
     return proc
+
+
+def latency(timings: list[dict]) -> dict:
+    """Median / p90 (ms) of the generation time per plan request and of the time to its first new keyframe."""
+    def stats(xs):
+        xs = sorted(xs)
+        return {"median_ms": round(1000 * xs[len(xs) // 2], 1), "p90_ms": round(1000 * xs[int(0.9 * (len(xs) - 1))], 1)}
+
+    if not timings:
+        return {}
+    return {"requests": len(timings), "plan": stats([t["seconds"] for t in timings]),
+            "first_keyframe": stats([t["first_keyframe_s"] for t in timings]),
+            "tokens_mean": round(sum(t["tokens"] for t in timings) / len(timings), 1)}  # fmt: skip
 
 
 def summarize(log_dir: str, suites: list[str]) -> dict:
@@ -74,6 +90,8 @@ def summarize(log_dir: str, suites: list[str]) -> dict:
         "success": sum(s["success"] for s in out["suites"].values()),
         "total": sum(s["total"] for s in out["suites"].values()),
     }
+    timings = [t for f in Path(log_dir).glob("*/*/results.json") for t in json.loads(f.read_text()).get("timings", [])]
+    out["latency"] = latency(timings)
     return out
 
 
@@ -110,6 +128,7 @@ def main() -> None:
             env, init_states, instruction = make_env(suite, task)
             n = len(init_states) if args.max_episodes_per_task <= 0 else min(args.max_episodes_per_task, len(init_states))
             outcomes = []
+            client.timings = []
             for i in range(n):
                 ep = Episode(env, client, stats, instruction, args.plan_ahead, args.plan_ahead_prefix)
                 outcomes.append(ep.run(init_states[i], MAX_STEPS[suite]))
@@ -117,7 +136,8 @@ def main() -> None:
             env.close()
             os.makedirs(task_dir, exist_ok=True)
             with open(os.path.join(task_dir, "results.json"), "w") as f:
-                json.dump({"success": sum(outcomes), "total": len(outcomes), "episodes": outcomes}, f)
+                json.dump({"success": sum(outcomes), "total": len(outcomes), "episodes": outcomes,
+                           "timings": client.timings}, f)  # fmt: skip
         client.shutdown()
     finally:
         server.terminate()
@@ -131,6 +151,10 @@ def main() -> None:
     if summary["overall"]["success_rate"] is not None:
         o = summary["overall"]
         print(f"overall: {100 * o['success_rate']:.2f}% ({o['success']}/{o['total']})")
+    if summary["latency"]:
+        lat = summary["latency"]
+        print(f"latency per plan request: plan {lat['plan']['median_ms']} ms median ({lat['plan']['p90_ms']} p90), "
+              f"first keyframe {lat['first_keyframe']['median_ms']} ms median ({lat['first_keyframe']['p90_ms']} p90)")
 
 
 if __name__ == "__main__":

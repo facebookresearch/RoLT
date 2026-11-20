@@ -5,9 +5,12 @@ Unix socket. Request: {"image_bytes": [raw RGB bytes], "shapes": [[h, w], ...], 
 reply: (text, generated tokens, seconds of the batched call). Every request queued when a batch starts is generated
 together. Decoding is greedy under the plan grammar (after a forced start "prefix": whole keyframes only). Engine settings
 follow the reported runs per benchmark: RoboTwin with the LM head pruned to the plan alphabet, LLM CUDA graphs up to 2048
-tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences.
+tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences. ``--draft`` adds
+DFlash speculative decoding (15 tokens per step) with a draft trained for this checkpoint, plus the settings DFlash needs
+(FlashAttention 2, Triton linear-attention prefill, prefix caching off: FlashAttention 3 breaks DFlash verification and
+prefix caching with the plan grammar corrupts some continuations).
 
-  python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock
+  python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock [--draft <dflash draft>]
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ def main() -> int:
     ap.add_argument("--max_batch", type=int, default=None,
                     help="max concurrent sequences (vLLM max_num_seqs); default RoboTwin 3, GR-1 32")
     ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
+    ap.add_argument("--draft", default=None, help="DFlash draft trained for --ckpt (speculative decoding)")
     a = ap.parse_args()
     emb = embodiments.from_checkpoint(a.ckpt)
     n_images = len(emb.cameras) * emb.history
@@ -68,9 +72,12 @@ def main() -> int:
         allowed = sorted({i for s in PLAN_STRINGS for i in tok(s, add_special_tokens=False)["input_ids"]} | set(STOP_IDS))
         prune_lm_head(allowed)
         extra["compilation_config"] = {"max_cudagraph_capture_size": 2048}
+    if a.draft:
+        extra.update(speculative_config={"method": "dflash", "model": a.draft, "num_speculative_tokens": 15},
+                     attention_config={"flash_attn_version": 2}, gdn_prefill_backend="triton")  # fmt: skip
     llm = LLM(model=a.ckpt, dtype="bfloat16", max_model_len=4096, gpu_memory_utilization=a.gpu_mem,
               limit_mm_per_prompt={"image": n_images}, mm_processor_kwargs={"size": size}, max_num_seqs=a.max_batch,
-              enable_prefix_caching=True, seed=0, **extra)  # fmt: skip
+              enable_prefix_caching=not a.draft, seed=0, **extra)  # fmt: skip
     whole, kf = plan.grammar(emb.spec, emb.n_joints, emb.horizon)
     params = SamplingParams(temperature=0.0, max_tokens=max(emb.max_new_tokens, 512), stop_token_ids=STOP_IDS,
                             skip_special_tokens=True, seed=0, allowed_token_ids=allowed,

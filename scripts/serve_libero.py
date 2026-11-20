@@ -3,9 +3,11 @@
 
 Runs in the serving environment (vLLM); ``scripts/eval_libero.py`` starts it and talks to it from the simulator
 environment. Decoding is greedy, constrained to the plan grammar (and its continuation after a forced start), with the
-LM head pruned to the plan's tokens and CUDA graphs for the LLM prefill (not for the vision encoder).
+LM head pruned to the plan's tokens and CUDA graphs for the LLM prefill (not for the vision encoder). ``--draft`` adds DFlash
+speculative decoding with a draft trained for this checkpoint (15 tokens per step; greedy verification keeps the output
+the target model's own).
 
-    python scripts/serve_libero.py --model <checkpoint> --socket /tmp/rolt_libero.sock
+    python scripts/serve_libero.py --model <checkpoint> --socket /tmp/rolt_libero.sock [--draft <dflash draft>]
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 
 # The LM-head patch must reach the engine, so the engine runs in this process.
@@ -30,14 +33,15 @@ from rolt.libero.lm_head_prune import install as prune_lm_head  # noqa: E402
 from rolt.libero.model import allowed_token_ids, PIXELS  # noqa: E402
 from transformers import AutoProcessor  # noqa: E402
 from vllm import LLM, SamplingParams  # noqa: E402
-from vllm.sampling_params import StructuredOutputsParams  # noqa: E402
+from vllm.sampling_params import RequestOutputKind, StructuredOutputsParams  # noqa: E402
 
 READY = "[rolt] server ready"
 STOP_TOKEN_IDS = [248046, 248044]  # Qwen3.5 <|im_end|>, <|endoftext|>
+DRAFT_TOKENS = 15
 
 
 class Engine:
-    def __init__(self, model: str, gpu_mem: float) -> None:
+    def __init__(self, model: str, gpu_mem: float, draft: str | None = None) -> None:
         stats = json.loads((Path(model) / "dataset_stats.json").read_text())
         plan = stats["plan"]
         self.n_images = 2 * int(stats["history"])
@@ -59,6 +63,8 @@ class Engine:
             seed=0,
             # Prefill CUDA graphs up to 512 tokens; vision-encoder graphs stay off (they corrupted some outputs).
             compilation_config={"max_cudagraph_capture_size": 512},
+            **({"speculative_config": {"method": "dflash", "model": draft, "num_speculative_tokens": DRAFT_TOKENS}}
+               if draft else {}),
         )
         horizon = int(plan["horizon"])
         self.regex = {False: plan_codec.plan_regex(horizon), True: plan_codec.plan_regex(horizon, after_forced_start=True)}
@@ -86,7 +92,9 @@ class Engine:
         return [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(header["shapes"], blobs)]
 
     def generate(self, header: dict, blobs: list[bytes]) -> dict:
-        """A forced start (``prefix``) is appended after the assistant turn opener and the model continues it."""
+        """A forced start (``prefix``) is appended after the assistant turn opener and the model continues it. The reply
+        also has the generation time, the time until the first new keyframe was complete and the token count."""
+        t0 = time.perf_counter()
         imgs = self._images(header, blobs)
         prefix = header.get("prefix") or ""
         request = {
@@ -95,8 +103,21 @@ class Engine:
         }
         params = self.params.clone()
         params.structured_outputs = StructuredOutputsParams(regex=self.regex[bool(prefix)])
-        out = self.llm.generate([request], params, use_tqdm=False)[0]
-        return {"text": out.outputs[0].text}
+        params.output_kind = RequestOutputKind.DELTA
+        engine = self.llm.llm_engine
+        rid = str(next(self.llm.request_counter))
+        engine.add_request(rid, request, params)
+        text, tokens, first_kf = "", 0, None
+        while engine.has_unfinished_requests():
+            for out in engine.step():
+                if out.request_id != rid:
+                    continue
+                text += out.outputs[0].text
+                tokens += len(out.outputs[0].token_ids)
+                # a keyframe is complete once the next "; " (or the end) follows it; the first new one is the 2nd "; "
+                if first_kf is None and (text.count("; ") >= 2 or out.finished):
+                    first_kf = time.perf_counter() - t0
+        return {"text": text, "seconds": time.perf_counter() - t0, "first_keyframe_s": first_kf, "tokens": tokens}
 
     def prefetch(self, header: dict, blobs: list[bytes]) -> dict:
         """Run the vision encoder on future history frames so the later request finds them in vLLM's encoder cache."""
@@ -139,9 +160,10 @@ def main() -> None:
     p.add_argument("--model", required=True, help="checkpoint dir with dataset_stats.json")
     p.add_argument("--socket", required=True)
     p.add_argument("--gpu_mem", type=float, default=0.4)
+    p.add_argument("--draft", default=None, help="DFlash draft trained for this checkpoint (speculative decoding)")
     args = p.parse_args()
     torch.set_num_threads(8)
-    engine = Engine(args.model, args.gpu_mem)
+    engine = Engine(args.model, args.gpu_mem, args.draft)
     engine.warm_up()
     serve(engine, args.socket)
 

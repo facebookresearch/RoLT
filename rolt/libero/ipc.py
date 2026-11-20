@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import time
 
 _LEN = struct.Struct(">Q")
 
@@ -42,6 +43,7 @@ class PlanClient:
     def __init__(self, path: str) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(path)
+        self.timings: list[dict] = []
 
     def _call(self, header: dict, images) -> dict:
         rgb = [im.convert("RGB") for im in images]
@@ -50,8 +52,13 @@ class PlanClient:
         return recv_msg(self.sock)[0]
 
     def plan(self, images, instruction: str, prefix: str = "") -> str:
-        """The plan text, including ``prefix`` (which the model continues)."""
+        """The plan text, including ``prefix`` (which the model continues). Each call's server-side timing is appended
+        to ``timings``."""
+        t0 = time.perf_counter()
         reply = self._call({"op": "generate", "instruction": instruction, "prefix": prefix}, images)
+        self.timings.append({"round_trip_s": time.perf_counter() - t0, "seconds": reply["seconds"],
+                             "first_keyframe_s": reply["first_keyframe_s"], "tokens": reply["tokens"],
+                             "forced_start": bool(prefix)})  # fmt: skip
         return prefix + reply["text"]
 
     def prefetch(self, images) -> None:

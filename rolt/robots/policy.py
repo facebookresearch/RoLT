@@ -179,7 +179,7 @@ class RoboTwinPolicy:
             return
         rec = {"task": task, "chunks": self.ep["chunks"], "parse_fail": self.ep["parse_fail"],
                "mean_tokens": float(np.mean(self.ep["tokens"])), "mean_seconds": float(np.mean(self.ep["seconds"])),
-               "success": success}  # fmt: skip
+               "seconds": [round(float(s), 4) for s in self.ep["seconds"]], "success": success}  # fmt: skip
         with open(self.log_path, "a") as fh:
             fh.write(json.dumps(rec) + "\n")
 
