@@ -41,7 +41,7 @@ huggingface-cli download physical-intelligence/libero --repo-type dataset --loca
 
 The first run converts the parquet files into the `datasets` cache (~33 GB under `~/.cache/huggingface/datasets`).
 
-## Train
+## Training
 
 ```bash
 # K=0: 16 GPUs x 24 per GPU (global batch 384), 5,000 steps, peak lr 2.45e-4, 500 warmup steps
@@ -62,7 +62,7 @@ the newest one in `output_dir` (the LR schedule continues, with a 200-step re-wa
 `<output_dir>/final` holds the model, the processor and `dataset_stats.json` (history and plan settings the evaluator
 reads).
 
-## Evaluate
+## Evaluation
 
 ```bash
 conda activate libero
