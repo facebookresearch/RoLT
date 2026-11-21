@@ -41,6 +41,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--gpu_mem", type=float, default=0.4, help="vLLM gpu_memory_utilization")
     p.add_argument("--draft", default=None, help="DFlash draft trained for --model (speculative decoding)")
     p.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
+    p.add_argument("--encoder_graphs", action="store_true", help="server: CUDA graphs for the vision encoder")
     return p.parse_args()
 
 
@@ -49,6 +50,7 @@ def start_server(args: argparse.Namespace, gpu: str, sock: str, log_path: str) -
     env["CUDA_VISIBLE_DEVICES"] = gpu
     cmd = [args.server_python, str(REPO / "scripts" / "serve_libero.py"), "--model", args.model, "--socket", sock,
            "--gpu_mem", str(args.gpu_mem)] + (["--draft", args.draft] if args.draft else [])  # fmt: skip
+    cmd += ["--encoder_graphs"] if args.encoder_graphs else []
     log = open(log_path, "w")
     proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     while "[rolt] server ready" not in Path(log_path).read_text():
@@ -68,7 +70,8 @@ def latency(timings: list[dict]) -> dict:
         return {}
     return {"requests": len(timings), "plan": stats([t["seconds"] for t in timings]),
             "first_keyframe": stats([t["first_keyframe_s"] for t in timings]),
-            "tokens_mean": round(sum(t["tokens"] for t in timings) / len(timings), 1)}  # fmt: skip
+            "tokens_mean": round(sum(t["tokens"] for t in timings) / len(timings), 1),
+            "runaway_plans": sum(bool(t.get("runaway")) for t in timings)}  # fmt: skip
 
 
 def summarize(log_dir: str, suites: list[str]) -> dict:
@@ -98,11 +101,12 @@ def summarize(log_dir: str, suites: list[str]) -> dict:
     if steps:
         from rolt.libero.evaluator import CONTROL_HZ
 
-        rates = [CONTROL_HZ * m / (m + h) for m, h in steps if m + h]
-        motion, hold = sum(m for m, _ in steps), sum(h for _, h in steps)
+        rates = [CONTROL_HZ * s[0] / (s[0] + s[1]) for s in steps if s[0] + s[1]]
+        motion, hold = sum(s[0] for s in steps), sum(s[1] for s in steps)
         out["control_rate"] = {"hz_mean_over_episodes": round(sum(rates) / len(rates), 2),
                                "hz_overall": round(CONTROL_HZ * motion / (motion + hold), 2), "nominal_hz": CONTROL_HZ,
-                               "motion_steps": motion, "hold_steps": hold}  # fmt: skip
+                               "motion_steps": motion, "hold_steps": hold,
+                               "startup_hold_steps": sum(s[2] for s in steps if len(s) > 2)}  # fmt: skip
     return out
 
 
@@ -143,7 +147,7 @@ def main() -> None:
             for i in range(n):
                 ep = Episode(env, client, stats, instruction, args.plan_ahead, args.plan_ahead_prefix, args.realtime)
                 outcomes.append(ep.run(init_states[i], MAX_STEPS[suite]))
-                steps.append([ep.motion_steps, ep.hold_steps])
+                steps.append([ep.motion_steps, ep.hold_steps, ep.startup_hold_steps])
                 print(f"{suite}/{task} episode {i}: {'success' if outcomes[-1] else 'failure'}", flush=True)
             env.close()
             os.makedirs(task_dir, exist_ok=True)

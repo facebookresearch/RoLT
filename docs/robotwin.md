@@ -123,6 +123,12 @@ Plan-ahead K emulates real-time execution: the next plan is requested K control 
 anchored at the commanded joints at that moment, and executed from its index K; with `--forced_start` the K steps still
 running are written as the start of the new plan and the model continues it. The simulator pauses during generation.
 
+Real time (`--realtime` on both `serve_robots.py` and `eval_robotwin.py`): the server generates one request at a time
+(batch 1, as for a single robot) and streams each plan, recording when every keyframe is complete. The robot keeps
+executing the K committed steps; whenever the plan step it needs has not been generated yet, it holds its last command
+for as many 1/15 s control steps as the wait lasts. Hold steps do not count toward the task's step limit.
+`episodes/*.policy.jsonl` records motion and hold steps per episode and `summary.json` adds `control_rate`.
+
 ## Expected results
 
 | Checkpoint | Evaluation | Success (10,000 episodes) |

@@ -128,7 +128,7 @@ def run_client(a) -> int:
         return orig_reset(self, *ra, **kw)
 
     MultiStepWrapper.reset = reset
-    policy = GR1Policy(a.socket, a.plan_ahead, a.forced_start, N_ACTION_STEPS, a.plan_log, a.realtime)
+    policy = GR1Policy(a.socket, a.plan_ahead, a.forced_start, N_ACTION_STEPS, a.plan_log, a.realtime, a.prefetch_history)
     if a.realtime:  # chunks grow by their hold steps, which do not count toward the episode's step limit
         orig_step = MultiStepWrapper.step
 
@@ -197,10 +197,12 @@ def write_summary(out: Path, tasks: list[str], a) -> None:
                "plan_ahead": a.plan_ahead, "forced_start": a.forced_start, "num_episodes": a.num_episodes}  # fmt: skip
     if a.realtime:
         reqs = [json.loads(line) for p in (out / "logs").glob("*.plans.jsonl") for line in open(p) if line.strip()]
-        hold = sum(r.get("hold_steps", 0) for r in reqs)
-        total = N_ACTION_STEPS * len(reqs) + hold
-        summary["control_rate"] = {"hz": round(20.0 * (total - hold) / max(total, 1), 2), "nominal_hz": 20.0,
-                                   "executed_steps": total, "hold_steps": hold, "requests": len(reqs)}  # fmt: skip
+        startup = sum(r.get("startup_hold_steps", 0) for r in reqs)  # waiting for an episode's first plan
+        hold = sum(r.get("hold_steps", 0) for r in reqs) - startup
+        motion = N_ACTION_STEPS * len(reqs)
+        summary["control_rate"] = {"hz": round(20.0 * motion / max(motion + hold, 1), 2), "nominal_hz": 20.0,
+                                   "motion_steps": motion, "hold_steps": hold, "startup_hold_steps": startup,
+                                   "requests": len(reqs), "runaway_plans": sum(bool(r.get("runaway")) for r in reqs)}  # fmt: skip
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(f"[rolt] {len(recs)}/{len(tasks)} tasks, {s}/{n} episodes = {summary['success_rate']}", flush=True)
 
@@ -209,7 +211,7 @@ def client_cmd(a, task: str, offset: int, n: int, res: Path, plan_log: Path) -> 
     return [sys.executable, str(Path(__file__).resolve()), "--client_task", task, "--episode_offset", str(offset),
             "--num_episodes", str(n), "--result_json", str(res), "--plan_log", str(plan_log), "--socket", a.socket,
             "--scene_seed", str(a.scene_seed), "--plan_ahead", str(a.plan_ahead),
-            *(["--forced_start"] if a.forced_start else []), *(["--realtime"] if a.realtime else [])]  # fmt: skip
+            *(["--forced_start"] if a.forced_start else []), *(["--realtime"] if a.realtime else []), *(["--prefetch_history"] if a.prefetch_history else [])]  # fmt: skip
 
 
 def run_all(a) -> int:
@@ -269,6 +271,7 @@ def main() -> int:
     ap.add_argument("--plan_ahead", type=int, default=0, help="K (K=5 model: 5)")
     ap.add_argument("--forced_start", action="store_true")
     ap.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
+    ap.add_argument("--prefetch_history", action="store_true", help="have the server encode the history frame early")
     ap.add_argument("--scene_seed", type=int, default=0, help="fixed scene set (reported: mean over 0, 1, 2)")
     ap.add_argument("--tasks", default="", help="colon-separated subset (default: all 24)")
     ap.add_argument("--num_episodes", type=int, default=50, help="episodes per task")

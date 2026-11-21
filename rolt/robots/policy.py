@@ -32,6 +32,7 @@ class PlanClient:
     def __init__(self, socket: str):
         self.conn = Client(socket, family="AF_UNIX")
         self.last_marks: list = []
+        self.last_finish = ""
 
     def __call__(self, images: list[Image.Image], instruction: str, prefix: str = "") -> tuple[str, int, float]:
         """-> (plan text including the forced start, generated tokens, seconds); the streaming marks of the generated
@@ -42,8 +43,15 @@ class PlanClient:
         if prefix:
             msg["prefix"] = prefix
         self.conn.send(msg)
-        text, ntok, dt, self.last_marks = self.conn.recv()
+        text, ntok, dt, self.last_marks, self.last_finish = self.conn.recv()
         return prefix + text, ntok, dt
+
+    def prefetch(self, images: list[Image.Image]) -> None:
+        """Have the server encode future history frames now (they are then in its encoder cache)."""
+        rgb = [im.convert("RGB") for im in images]
+        self.conn.send({"op": "prefetch", "image_bytes": [im.tobytes() for im in rgb],
+                        "shapes": [[im.height, im.width] for im in rgb]})  # fmt: skip
+        self.conn.recv()
 
 
 # ---------------------------------------------------------------------------------------------------- RoboTwin 2.0
@@ -105,10 +113,11 @@ class RoboTwinPolicy:
     (plan.hold_schedule) and the robot holds its last command whenever the step it needs is not generated yet."""
 
     def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, log_path: str = "",
-                 realtime: bool = False):  # fmt: skip
+                 realtime: bool = False, prefetch: bool = False):  # fmt: skip
         self.emb: Embodiment = ROBOTWIN
         self.gen = PlanClient(socket)
         self.plan_ahead, self.forced_start, self.log_path, self.realtime = plan_ahead, forced_start, log_path, realtime
+        self.prefetch = prefetch
         if plan_ahead * 2 >= self.emb.horizon:
             raise ValueError(f"plan_ahead {plan_ahead} too large for {self.emb.horizon} steps")
         self.reset()
@@ -116,18 +125,21 @@ class RoboTwinPolicy:
     def reset(self) -> None:
         self.past_obs = []
         self.pending = None
-        self.ep = {"chunks": 0, "parse_fail": 0, "tokens": [], "seconds": [], "motion": 0, "hold": 0}
+        self.ep = {"chunks": 0, "parse_fail": 0, "tokens": [], "seconds": [], "motion": 0, "hold": 0, "startup_hold": 0,
+                   "runaway": 0}
 
     def _images(self, obs) -> list[Image.Image]:
         h = self.emb.history
         past = ([obs] * (h - 1 - len(self.past_obs)) + self.past_obs)[-(h - 1) :] if h > 1 else []
+        return [im for o in past + [obs] for im in self._frames(o)]
+
+    def _frames(self, o) -> list[Image.Image]:
         frames = []
-        for o in past + [obs]:
-            for cam in ROBOTWIN_CAMERAS:
-                f = np.asarray(o["observation"][cam]["rgb"])
-                if f.shape[:2] != ROBOTWIN_VIDEO_HW:
-                    f = np.asarray(Image.fromarray(f).resize(ROBOTWIN_VIDEO_HW[::-1], Image.BILINEAR))
-                frames.append(f)
+        for cam in ROBOTWIN_CAMERAS:
+            f = np.asarray(o["observation"][cam]["rgb"])
+            if f.shape[:2] != ROBOTWIN_VIDEO_HW:
+                f = np.asarray(Image.fromarray(f).resize(ROBOTWIN_VIDEO_HW[::-1], Image.BILINEAR))
+            frames.append(f)
         return resize(frames, self.emb.img_size)
 
     def _request(self, task_env, obs, prefix: str = "", first_step: int = 0) -> tuple[np.ndarray, dict, dict]:
@@ -138,6 +150,7 @@ class RoboTwinPolicy:
         self.ep["chunks"] += 1
         self.ep["tokens"].append(ntok)
         self.ep["seconds"].append(dt)
+        self.ep["runaway"] += self.gen.last_finish == "length"
         rows = robotwin_rows(text, grip_now)
         if rows is None:
             self.ep["parse_fail"] += 1
@@ -164,8 +177,13 @@ class RoboTwinPolicy:
             mask.append(False)
         if seq:
             execute_joint_rows(task_env, np.stack(seq), q, on_step, mask)
-        self.ep["hold"] += sum(mask)
-        self.ep["motion"] += len(mask) - sum(mask)
+        for m in mask:  # holds before the episode's first motion step wait for its first plan: startup
+            if not m:
+                self.ep["motion"] += 1
+            elif self.ep["motion"]:
+                self.ep["hold"] += 1
+            else:
+                self.ep["startup_hold"] += 1
 
     def _done(self, task_env) -> bool:
         return bool(task_env.eval_success) or task_env.take_action_cnt >= task_env.step_lim
@@ -174,6 +192,8 @@ class RoboTwinPolicy:
         def on_step(k: int, n: int) -> None:  # the history frame, history_stride steps before the next request
             if self.emb.history > 1 and k == n - self.emb.history_stride:
                 self.past_obs = (self.past_obs + [task_env.get_obs()])[-(self.emb.history - 1) :]
+                if self.prefetch:  # encode this history frame while the robot moves on
+                    self.gen.prefetch(self._frames(self.past_obs[-1]))
 
         return on_step
 
@@ -215,7 +235,8 @@ class RoboTwinPolicy:
         rec = {"task": task, "chunks": self.ep["chunks"], "parse_fail": self.ep["parse_fail"],
                "mean_tokens": float(np.mean(self.ep["tokens"])), "mean_seconds": float(np.mean(self.ep["seconds"])),
                "seconds": [round(float(s), 4) for s in self.ep["seconds"]], "motion_steps": self.ep["motion"],
-               "hold_steps": self.ep["hold"], "success": success}  # fmt: skip
+               "hold_steps": self.ep["hold"], "startup_hold_steps": self.ep["startup_hold"],
+               "runaway_plans": self.ep["runaway"], "success": success}  # fmt: skip
         with open(self.log_path, "a") as fh:
             fh.write(json.dumps(rec) + "\n")
 
@@ -307,10 +328,12 @@ class GR1Policy:
     where the plan step due has not been generated yet; ``chunk_holds`` is how many of the executed rows are holds."""
 
     def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, n_exec: int = 12,
-                 plan_log: str = "", realtime: bool = False):  # fmt: skip
+                 plan_log: str = "", realtime: bool = False, prefetch: bool = False):  # fmt: skip
         self.gen = PlanClient(socket)
         self.plan_ahead, self.forced_start, self.n_exec, self.realtime = plan_ahead, forced_start, n_exec, realtime
-        self.chunk_holds = 0
+        self.prefetch = prefetch
+        self.chunk_holds = self.lead_holds = 0
+        self.started: set[str] = set()
         self.sessions: dict[str, dict] = {}
         self.prev_rows: dict[str, np.ndarray] = {}
         self.plan_log = open(plan_log, "a") if plan_log else None
@@ -329,10 +352,14 @@ class GR1Policy:
         if reset:
             self.sessions.pop(session, None)
             self.prev_rows.pop(session, None)
+            self.started.discard(session)
         prefix = ""
         if K and self.forced_start and session in self.prev_rows:
             prefix = gr1_forced_start(self.prev_rows[session], gr1_state(state, 0), K, self.n_exec)
-        text, ntok, dt = self.gen(self.images(frames), instruction, prefix)
+        ims = self.images(frames)
+        if self.prefetch:  # the history frame exists K + 4 steps before this request: its encoding is not on the clock
+            self.gen.prefetch(ims[:-1])
+        text, ntok, dt = self.gen(ims, instruction, prefix)
         last = self.sessions.get(session)
         hold = None if last is None else np.concatenate([last[name] for name, _ in GR1_PARTS])
         rows, n = gr1_rows(text, gr1_state(state, 0 if K else -1), hold)
@@ -342,11 +369,16 @@ class GR1Policy:
             self.prev_rows[session] = rows
         self.sessions[session] = split_gr1(rows[min(self.n_exec, GR1.horizon) - 1])
         self.chunk_holds = 0
+        startup = session not in self.started  # first plan of the episode: its wait cannot be hidden
+        self.started.add(session)
         if self.realtime:
             rows = self._with_holds(text, len(prefix), rows, before_k)
         if self.plan_log is not None:
             self.plan_log.write(json.dumps({"session": session, "tokens": int(ntok), "gen_s": round(float(dt), 3),
-                                            "decoded_steps": n, "hold_steps": self.chunk_holds, "text": text}) + "\n")  # fmt: skip
+                                            "decoded_steps": n, "hold_steps": self.chunk_holds,
+                                            "startup_hold_steps": self.lead_holds if startup else 0,
+                                            "runaway": self.gen.last_finish == "length",
+                                            "text": text}) + "\n")  # fmt: skip
             self.plan_log.flush()
         return rows
 
@@ -359,5 +391,5 @@ class GR1Policy:
         for j, h in enumerate(sched):
             out += [prev] * h + [rows[j]]
             prev = rows[j]
-        self.chunk_holds = sum(sched)
+        self.chunk_holds, self.lead_holds = sum(sched), sched[0] if sched else 0
         return np.stack(out)

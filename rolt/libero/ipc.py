@@ -59,7 +59,7 @@ class PlanClient:
         reply = self._call({"op": "generate", "instruction": instruction, "prefix": prefix}, images)
         self.timings.append({"round_trip_s": time.perf_counter() - t0, "seconds": reply["seconds"],
                              "first_keyframe_s": reply["first_keyframe_s"], "tokens": reply["tokens"],
-                             "forced_start": bool(prefix)})  # fmt: skip
+                             "forced_start": bool(prefix), "runaway": reply.get("finish") == "length"})  # fmt: skip
         self.last_marks = reply.get("marks", [])
         return prefix + reply["text"]
 

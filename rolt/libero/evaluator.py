@@ -100,7 +100,8 @@ class Episode:
     """One rollout. ``client`` is an ipc.PlanClient; ``stats`` the checkpoint's dataset_stats.json. ``realtime``: the
     robot does not wait for the simulator-paused generation; each plan is scheduled against its streamed generation times
     (plan_codec.hold_schedule) and the robot holds its setpoint whenever the step it needs has not been generated yet.
-    Hold steps do not count toward ``max_steps``; ``motion_steps`` / ``hold_steps`` give the control rate."""
+    Hold steps do not count toward ``max_steps``; ``motion_steps`` / ``hold_steps`` give the control rate. Holds before
+    the episode's first motion step (waiting for its first plan, which plan-ahead cannot hide) are ``startup_hold_steps``."""
 
     def __init__(self, env, client, stats: dict, instruction: str, plan_ahead: int, forced_start: bool,
                  realtime: bool = False) -> None:  # fmt: skip
@@ -125,7 +126,7 @@ class Episode:
         self.realtime = realtime
         self.holds: dict[int, int] = {}  # plan index -> hold steps still to insert before it
         self.pending_holds: dict[int, int] = {}
-        self.motion_steps = self.hold_steps = 0
+        self.motion_steps = self.hold_steps = self.startup_hold_steps = 0
 
     def run(self, init_state, max_steps: int) -> bool:
         self.env.reset()
@@ -147,7 +148,10 @@ class Episode:
             self._remember()
             self.obs, _, done, _ = self.env.step([0.0] * 6 + [self.grip] if hold else self._next_action())
             if hold:
-                self.hold_steps += 1
+                if self.motion_steps:
+                    self.hold_steps += 1
+                else:
+                    self.startup_hold_steps += 1
                 # waiting does not use up the episode: undo robosuite's own horizon count for this step
                 self.env.env.timestep -= 1
                 self.env.env.done = False

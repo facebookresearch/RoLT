@@ -60,6 +60,9 @@ def main() -> int:
     ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
     ap.add_argument("--draft", default=None, help="DFlash draft trained for --ckpt (speculative decoding)")
     ap.add_argument("--realtime", action="store_true", help="one request at a time (batch-1 latency, for real-time evals)")
+    ap.add_argument("--prune_lm_head", action="store_true", help="GR-1: logits only for the plan tokens (RoboTwin always)")
+    ap.add_argument("--encoder_graphs", action="store_true",
+                    help="CUDA graphs for the vision encoder (faster; vLLM 0.23 has shown rare runaway replies with them)")
     a = ap.parse_args()
     emb = embodiments.from_checkpoint(a.ckpt)
     n_images = len(emb.cameras) * emb.history
@@ -72,11 +75,14 @@ def main() -> int:
     elif a.max_batch is None:
         a.max_batch = 3 if robotwin else 32
     allowed, extra = None, {}
-    if robotwin:
+    if robotwin or a.prune_lm_head:
         tok = processor.tokenizer
         allowed = sorted({i for s in PLAN_STRINGS for i in tok(s, add_special_tokens=False)["input_ids"]} | set(STOP_IDS))
         prune_lm_head(allowed)
+    if robotwin:
         extra["compilation_config"] = {"max_cudagraph_capture_size": 2048}
+    if a.encoder_graphs:
+        extra["compilation_config"] = {**extra.get("compilation_config", {}), "cudagraph_mm_encoder": True}
     if a.draft:
         extra.update(speculative_config={"method": "dflash", "model": a.draft, "num_speculative_tokens": 15},
                      attention_config={"flash_attn_version": 2}, gdn_prefill_backend="triton")  # fmt: skip
@@ -98,6 +104,7 @@ def main() -> int:
     for p in (params, params_cont):
         p.output_kind = RequestOutputKind.DELTA
     engine = llm.llm_engine
+    prefetch_params = SamplingParams(temperature=0.0, max_tokens=1)
 
     requests: queue.Queue = queue.Queue()
 
@@ -124,11 +131,24 @@ def main() -> int:
     print(f"[serve_robots] {a.ckpt} ({emb.name}): {n_images} images, ready on {a.socket}", flush=True)
     while True:
         batch = [requests.get()]
+        if batch[0][0].get("op") == "prefetch":  # encode a future history frame now (vLLM keeps it in its encoder cache)
+            m, slot, done = batch[0]
+            ims = [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(m["shapes"], m["image_bytes"])]
+            llm.generate([{"prompt": chat_prompt(processor, emb.system_prompt, "", len(ims)),
+                           "multi_modal_data": {"image": ims if len(ims) > 1 else ims[0]}}], prefetch_params,
+                         use_tqdm=False)  # fmt: skip
+            slot["out"] = None
+            done.set()
+            continue
         while len(batch) < a.max_batch:
             try:
-                batch.append(requests.get_nowait())
+                nxt = requests.get_nowait()
             except queue.Empty:
                 break
+            if nxt[0].get("op") == "prefetch":
+                requests.put(nxt)
+                break
+            batch.append(nxt)
         rids = []
         t0 = time.perf_counter()
         for m, _, _ in batch:
@@ -141,14 +161,19 @@ def main() -> int:
             rids.append(str(next(llm.request_counter)))
             engine.add_request(rids[-1], req, params_cont if pre else params)
         texts, ntok, marks = dict.fromkeys(rids, ""), dict.fromkeys(rids, 0), {r: [] for r in rids}
+        finish = dict.fromkeys(rids, "")
         while engine.has_unfinished_requests():
             for o in engine.step():
                 texts[o.request_id] += o.outputs[0].text
                 ntok[o.request_id] += len(o.outputs[0].token_ids)
                 marks[o.request_id].append([round(time.perf_counter() - t0, 4), len(texts[o.request_id])])
+                if o.finished:
+                    finish[o.request_id] = o.outputs[0].finish_reason or ""
         dt = time.perf_counter() - t0
         for (_, slot, done), r in zip(batch, rids):
-            slot["out"] = (texts[r], ntok[r], dt, marks[r])
+            if finish[r] == "length":  # a reply that ran to the token limit (runaway plan)
+                print(f"[serve_robots] runaway reply ({ntok[r]} tokens): {texts[r][:80]!r}", flush=True)
+            slot["out"] = (texts[r], ntok[r], dt, marks[r], finish[r])
             done.set()
 
 

@@ -50,7 +50,7 @@ def run_job(a) -> None:
     import eval_policy as ep
 
     mod = types.ModuleType("rolt_policy")
-    mod.get_model = lambda usr: RoboTwinPolicy(a.socket, a.plan_ahead, a.forced_start, a.episode_log, a.realtime)
+    mod.get_model = lambda usr: RoboTwinPolicy(a.socket, a.plan_ahead, a.forced_start, a.episode_log, a.realtime, a.prefetch_history)
     mod.reset_model = lambda model: model.reset()
     mod.eval = lambda task_env, model, obs: model.step(task_env, obs)
     sys.modules["rolt_policy"] = mod
@@ -71,7 +71,7 @@ def job_cmd(a, cfg: str, task: str, start_seed: int, n: int, out: Path) -> list[
            a.socket, "--config", cfg, "--task", task, "--start_seed", str(start_seed), "--num_episodes", str(n),
            "--plan_ahead", str(a.plan_ahead), "--episode_log", str(out / "episodes" / f"{cfg}__{task}.policy.jsonl"),
            "--result_dir", str(out / "robotwin_results" / f"{cfg}__{task}")]  # fmt: skip
-    return cmd + (["--forced_start"] if a.forced_start else []) + (["--realtime"] if a.realtime else [])
+    return cmd + (["--forced_start"] if a.forced_start else []) + (["--realtime"] if a.realtime else []) + (["--prefetch_history"] if a.prefetch_history else [])
 
 
 class Job:
@@ -126,6 +126,7 @@ def main() -> int:
     ap.add_argument("--plan_ahead", type=int, default=0, help="K: request the next plan K steps early (K=3 model: 3)")
     ap.add_argument("--forced_start", action="store_true", help="write the K steps still running as the plan start")
     ap.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
+    ap.add_argument("--prefetch_history", action="store_true", help="have the server encode the history frame early")
     ap.add_argument("--tasks", default=":".join(TASKS))
     ap.add_argument("--configs", default="demo_clean:demo_randomized")
     ap.add_argument("--num_episodes", type=int, default=100)
@@ -180,7 +181,9 @@ def main() -> int:
         motion, hold = sum(e["motion_steps"] for e in eps), sum(e["hold_steps"] for e in eps)
         summary["control_rate"] = {"hz_mean_over_episodes": round(sum(rates) / max(len(rates), 1), 2),
                                    "hz_overall": round(15.0 * motion / max(motion + hold, 1), 2), "nominal_hz": 15.0,
-                                   "motion_steps": motion, "hold_steps": hold}  # fmt: skip
+                                   "motion_steps": motion, "hold_steps": hold,
+                                   "startup_hold_steps": sum(e.get("startup_hold_steps", 0) for e in eps),
+                                   "runaway_plans": sum(e.get("runaway_plans", 0) for e in eps)}  # fmt: skip
         print(f"control rate {summary['control_rate']['hz_mean_over_episodes']} Hz of 15", flush=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
     print(f"success rate {s}/{n} = {100 * s / max(n, 1):.1f}%")

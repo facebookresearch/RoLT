@@ -90,3 +90,10 @@ observation at that moment, while the robot keeps executing (the simulator pause
 model fast enough to finish in K steps); the new plan takes over from the step that corresponds to "now". With
 `--plan_ahead_prefix` the K committed commands are written as the beginning of the new plan's text and the model
 continues it (forced start). Without the forced start the K=2 checkpoint scores 98.00% at K=2.
+
+Real time (`--realtime`): the simulator no longer stands in for a fast enough model. Each plan is scheduled against its
+own measured generation: the server streams the plan and records when every keyframe is complete, the robot keeps
+executing the K committed steps, and whenever the step it needs next has not been generated yet it holds its setpoint
+for as many 50 ms control steps as the wait lasts. Hold steps do not count toward the step budget. `summary.json` then
+adds `control_rate` (motion steps / all steps x 20 Hz). Measured on one H100 with DFlash, K=2, forced start: 18.3 Hz,
+first new keyframe after 104 ms (median).

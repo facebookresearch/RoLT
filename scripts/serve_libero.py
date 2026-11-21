@@ -41,7 +41,7 @@ DRAFT_TOKENS = 15
 
 
 class Engine:
-    def __init__(self, model: str, gpu_mem: float, draft: str | None = None) -> None:
+    def __init__(self, model: str, gpu_mem: float, draft: str | None = None, encoder_graphs: bool = False) -> None:
         stats = json.loads((Path(model) / "dataset_stats.json").read_text())
         plan = stats["plan"]
         self.n_images = 2 * int(stats["history"])
@@ -61,8 +61,8 @@ class Engine:
             mm_processor_cache_gb=0.0,
             max_num_seqs=16,
             seed=0,
-            # Prefill CUDA graphs up to 512 tokens; vision-encoder graphs stay off (they corrupted some outputs).
-            compilation_config={"max_cudagraph_capture_size": 512},
+            # Prefill CUDA graphs up to 512 tokens; vision-encoder graphs only with --encoder_graphs.
+            compilation_config={"max_cudagraph_capture_size": 512, **({"cudagraph_mm_encoder": True} if encoder_graphs else {})},
             **({"speculative_config": {"method": "dflash", "model": draft, "num_speculative_tokens": DRAFT_TOKENS}}
                if draft else {}),
         )
@@ -108,7 +108,7 @@ class Engine:
         engine = self.llm.llm_engine
         rid = str(next(self.llm.request_counter))
         engine.add_request(rid, request, params)
-        text, tokens, first_kf, marks = "", 0, None, []
+        text, tokens, first_kf, marks, finish = "", 0, None, [], ""
         while engine.has_unfinished_requests():
             for out in engine.step():
                 if out.request_id != rid:
@@ -117,10 +117,12 @@ class Engine:
                 tokens += len(out.outputs[0].token_ids)
                 marks.append([round(time.perf_counter() - t0, 4), len(text)])
                 # a keyframe is complete once the next "; " (or the end) follows it; the first new one is the 2nd "; "
+                if out.finished:
+                    finish = out.outputs[0].finish_reason or ""
                 if first_kf is None and (text.count("; ") >= 2 or out.finished):
                     first_kf = time.perf_counter() - t0
         return {"text": text, "seconds": time.perf_counter() - t0, "first_keyframe_s": first_kf, "tokens": tokens,
-                "marks": marks}
+                "marks": marks, "finish": finish}
 
     def prefetch(self, header: dict, blobs: list[bytes]) -> dict:
         """Run the vision encoder on future history frames so the later request finds them in vLLM's encoder cache."""
@@ -164,9 +166,11 @@ def main() -> None:
     p.add_argument("--socket", required=True)
     p.add_argument("--gpu_mem", type=float, default=0.4)
     p.add_argument("--draft", default=None, help="DFlash draft trained for this checkpoint (speculative decoding)")
+    p.add_argument("--encoder_graphs", action="store_true",
+                   help="CUDA graphs for the vision encoder (faster; vLLM 0.23 has shown rare runaway replies with them)")
     args = p.parse_args()
     torch.set_num_threads(8)
-    engine = Engine(args.model, args.gpu_mem, args.draft)
+    engine = Engine(args.model, args.gpu_mem, args.draft, args.encoder_graphs)
     engine.warm_up()
     serve(engine, args.socket)
 
