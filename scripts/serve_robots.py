@@ -89,6 +89,12 @@ def main() -> int:
                             structured_outputs=StructuredOutputsParams(regex=whole))  # fmt: skip
     params_cont = params.clone()
     params_cont.structured_outputs = StructuredOutputsParams(regex=f"{kf}(; {kf})*")
+    # warm up both grammars before reporting ready (the first request compiles them and the kernels, ~1.5 min)
+    blank = [Image.new("RGB", (emb.img_size, emb.img_size)) for _ in range(n_images)]
+    warm = {"prompt": chat_prompt(processor, emb.system_prompt, "warm up", n_images),
+            "multi_modal_data": {"image": blank if n_images > 1 else blank[0]}}  # fmt: skip
+    for p in (params, params_cont):
+        llm.generate([warm], p, use_tqdm=False)
     for p in (params, params_cont):
         p.output_kind = RequestOutputKind.DELTA
     engine = llm.llm_engine
