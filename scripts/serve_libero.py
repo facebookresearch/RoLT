@@ -93,7 +93,8 @@ class Engine:
 
     def generate(self, header: dict, blobs: list[bytes]) -> dict:
         """A forced start (``prefix``) is appended after the assistant turn opener and the model continues it. The reply
-        also has the generation time, the time until the first new keyframe was complete and the token count."""
+        also has the generation time, the time until the first new keyframe was complete, the token count and ``marks``
+        = [[seconds, characters so far], ...] as the text streamed."""
         t0 = time.perf_counter()
         imgs = self._images(header, blobs)
         prefix = header.get("prefix") or ""
@@ -107,17 +108,19 @@ class Engine:
         engine = self.llm.llm_engine
         rid = str(next(self.llm.request_counter))
         engine.add_request(rid, request, params)
-        text, tokens, first_kf = "", 0, None
+        text, tokens, first_kf, marks = "", 0, None, []
         while engine.has_unfinished_requests():
             for out in engine.step():
                 if out.request_id != rid:
                     continue
                 text += out.outputs[0].text
                 tokens += len(out.outputs[0].token_ids)
+                marks.append([round(time.perf_counter() - t0, 4), len(text)])
                 # a keyframe is complete once the next "; " (or the end) follows it; the first new one is the 2nd "; "
                 if first_kf is None and (text.count("; ") >= 2 or out.finished):
                     first_kf = time.perf_counter() - t0
-        return {"text": text, "seconds": time.perf_counter() - t0, "first_keyframe_s": first_kf, "tokens": tokens}
+        return {"text": text, "seconds": time.perf_counter() - t0, "first_keyframe_s": first_kf, "tokens": tokens,
+                "marks": marks}
 
     def prefetch(self, header: dict, blobs: list[bytes]) -> dict:
         """Run the vision encoder on future history frames so the later request finds them in vLLM's encoder cache."""

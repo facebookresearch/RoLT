@@ -2,8 +2,10 @@
 
 Runs in the serving environment; the simulator clients (scripts/eval_robotwin.py, scripts/eval_gr1.py) connect over a
 Unix socket. Request: {"image_bytes": [raw RGB bytes], "shapes": [[h, w], ...], "instruction": str, "prefix"?: str};
-reply: (text, generated tokens, seconds of the batched call). Every request queued when a batch starts is generated
-together. Decoding is greedy under the plan grammar (after a forced start "prefix": whole keyframes only). Engine settings
+reply: (text, generated tokens, seconds of the batched call, marks = [[seconds, characters so far], ...] as the text
+streamed). Every request queued when a batch starts is generated together; ``--realtime`` generates one request at a time,
+so a request's times are its own (batch 1), as for a single robot. Decoding is greedy under the plan grammar (after a
+forced start "prefix": whole keyframes only). Engine settings
 follow the reported runs per benchmark: RoboTwin with the LM head pruned to the plan alphabet, LLM CUDA graphs up to 2048
 tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences. ``--draft`` adds
 DFlash speculative decoding (15 tokens per step) with a draft trained for this checkpoint, plus the settings DFlash needs
@@ -33,7 +35,7 @@ from rolt.robots import embodiments, plan  # noqa: E402
 from rolt.robots.lm_head_prune import install as prune_lm_head  # noqa: E402
 from transformers import AutoProcessor  # noqa: E402
 from vllm import LLM, SamplingParams  # noqa: E402
-from vllm.sampling_params import StructuredOutputsParams  # noqa: E402
+from vllm.sampling_params import RequestOutputKind, StructuredOutputsParams  # noqa: E402
 
 STOP_IDS = [248046, 248044]
 PLAN_STRINGS = [str(d) for d in range(10)] + ["-", " -", " ", ";", "; ", "|", " |", "=", " =", "open", " open", "close",
@@ -57,6 +59,7 @@ def main() -> int:
                     help="max concurrent sequences (vLLM max_num_seqs); default RoboTwin 3, GR-1 32")
     ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
     ap.add_argument("--draft", default=None, help="DFlash draft trained for --ckpt (speculative decoding)")
+    ap.add_argument("--realtime", action="store_true", help="one request at a time (batch-1 latency, for real-time evals)")
     a = ap.parse_args()
     emb = embodiments.from_checkpoint(a.ckpt)
     n_images = len(emb.cameras) * emb.history
@@ -64,7 +67,9 @@ def main() -> int:
     size = {"shortest_edge": pixels, "longest_edge": pixels}
     processor = AutoProcessor.from_pretrained(a.ckpt, size=size)
     robotwin = emb.name == "robotwin"
-    if a.max_batch is None:
+    if a.realtime:
+        a.max_batch = 1
+    elif a.max_batch is None:
         a.max_batch = 3 if robotwin else 32
     allowed, extra = None, {}
     if robotwin:
@@ -84,6 +89,9 @@ def main() -> int:
                             structured_outputs=StructuredOutputsParams(regex=whole))  # fmt: skip
     params_cont = params.clone()
     params_cont.structured_outputs = StructuredOutputsParams(regex=f"{kf}(; {kf})*")
+    for p in (params, params_cont):
+        p.output_kind = RequestOutputKind.DELTA
+    engine = llm.llm_engine
 
     requests: queue.Queue = queue.Queue()
 
@@ -115,20 +123,26 @@ def main() -> int:
                 batch.append(requests.get_nowait())
             except queue.Empty:
                 break
-        reqs, plist = [], []
+        rids = []
+        t0 = time.perf_counter()
         for m, _, _ in batch:
             ims = [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(m["shapes"], m["image_bytes"])]
             pre = m.get("prefix") or ""
             if pre and not pre.endswith("; "):
                 raise ValueError(f"forced start must end with '; ': {pre[-20:]!r}")
-            reqs.append({"prompt": chat_prompt(processor, emb.system_prompt, m["instruction"], len(ims)) + pre,
-                         "multi_modal_data": {"image": ims if len(ims) > 1 else ims[0]}})  # fmt: skip
-            plist.append(params_cont if pre else params)
-        t0 = time.time()
-        outs = llm.generate(reqs, plist, use_tqdm=False)
-        dt = time.time() - t0
-        for (_, slot, done), o in zip(batch, outs):
-            slot["out"] = (o.outputs[0].text, len(o.outputs[0].token_ids), dt)
+            req = {"prompt": chat_prompt(processor, emb.system_prompt, m["instruction"], len(ims)) + pre,
+                   "multi_modal_data": {"image": ims if len(ims) > 1 else ims[0]}}  # fmt: skip
+            rids.append(str(next(llm.request_counter)))
+            engine.add_request(rids[-1], req, params_cont if pre else params)
+        texts, ntok, marks = dict.fromkeys(rids, ""), dict.fromkeys(rids, 0), {r: [] for r in rids}
+        while engine.has_unfinished_requests():
+            for o in engine.step():
+                texts[o.request_id] += o.outputs[0].text
+                ntok[o.request_id] += len(o.outputs[0].token_ids)
+                marks[o.request_id].append([round(time.perf_counter() - t0, 4), len(texts[o.request_id])])
+        dt = time.perf_counter() - t0
+        for (_, slot, done), r in zip(batch, rids):
+            slot["out"] = (texts[r], ntok[r], dt, marks[r])
             done.set()
 
 

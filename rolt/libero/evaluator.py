@@ -27,6 +27,7 @@ CAMERAS = ("agentview_image", "robot0_eye_in_hand_image")
 FRAME_SKIP = 10  # steps the simulator settles before the first plan
 SEED = 7
 REPLAN_EVERY = 8
+CONTROL_HZ = 20.0
 
 
 def _ensure_libero_config() -> None:
@@ -96,9 +97,13 @@ def obs_images(observations) -> list[Image.Image]:
 
 
 class Episode:
-    """One rollout. ``client`` is an ipc.PlanClient; ``stats`` the checkpoint's dataset_stats.json."""
+    """One rollout. ``client`` is an ipc.PlanClient; ``stats`` the checkpoint's dataset_stats.json. ``realtime``: the
+    robot does not wait for the simulator-paused generation; each plan is scheduled against its streamed generation times
+    (plan_codec.hold_schedule) and the robot holds its setpoint whenever the step it needs has not been generated yet.
+    Hold steps do not count toward ``max_steps``; ``motion_steps`` / ``hold_steps`` give the control rate."""
 
-    def __init__(self, env, client, stats: dict, instruction: str, plan_ahead: int, forced_start: bool) -> None:
+    def __init__(self, env, client, stats: dict, instruction: str, plan_ahead: int, forced_start: bool,
+                 realtime: bool = False) -> None:  # fmt: skip
         self.env = env
         self.client = client
         self.instruction = instruction
@@ -117,14 +122,20 @@ class Episode:
         self.pending = None  # plan-ahead plan being "computed" while the current one finishes
         self.pending_age = 0
         self.obs = None
+        self.realtime = realtime
+        self.holds: dict[int, int] = {}  # plan index -> hold steps still to insert before it
+        self.pending_holds: dict[int, int] = {}
+        self.motion_steps = self.hold_steps = 0
 
     def run(self, init_state, max_steps: int) -> bool:
         self.env.reset()
         self.obs = self.env.set_init_state(init_state)
-        for t in range(max_steps + FRAME_SKIP):
+        t = 0
+        while t < max_steps + FRAME_SKIP:
             if t < FRAME_SKIP:
                 self._remember()
                 self.obs, _, _, _ = self.env.step([0.0] * 6 + [self.grip])
+                t += 1
                 continue
             if self.pending is not None and self._needs_plan():
                 self._switch_to_pending()
@@ -132,8 +143,19 @@ class Episode:
                 self._request()
             if self.plan_ahead and self.pending is None and self.plan is not None and self._remaining() <= self.plan_ahead:
                 self._request(ahead=True)
+            hold = self._hold_now()
             self._remember()
-            self.obs, _, done, _ = self.env.step(self._next_action())
+            self.obs, _, done, _ = self.env.step([0.0] * 6 + [self.grip] if hold else self._next_action())
+            if hold:
+                self.hold_steps += 1
+                # waiting does not use up the episode: undo robosuite's own horizon count for this step
+                self.env.env.timestep -= 1
+                self.env.env.done = False
+                if done:
+                    return True
+                continue
+            t += 1
+            self.motion_steps += 1
             self.since += 1
             if self.pending is not None:
                 self.pending_age += 1
@@ -141,6 +163,13 @@ class Episode:
                 return True
             self._maybe_prefetch()
         return False
+
+    def _hold_now(self) -> bool:
+        """Real-time: the plan step due next has not been generated yet, so the robot holds its setpoint this step."""
+        if self.plan is None or self.k >= len(self.plan) or self.holds.get(self.k, 0) <= 0:
+            return False
+        self.holds[self.k] -= 1
+        return True
 
     def _needs_plan(self) -> bool:
         return self.plan is None or self.k >= len(self.plan) or self.since >= REPLAN_EVERY
@@ -164,21 +193,27 @@ class Episode:
     def _request(self, ahead: bool = False) -> None:
         images = obs_images([*self._history_obs(), self.obs])
         prefix = self._forced_start_text() if ahead and self.forced_start else ""
+        committed = min(self.plan_ahead, self._remaining()) if ahead else 0  # steps the robot runs meanwhile
         text = self.client.plan(images, self.instruction, prefix)
         if self.set_p is None:
             self.set_p, self.set_r = controller_eef_pose(self.env)
         # Anchor on the commanded setpoint, not the measured pose: the commands lead the achieved pose.
         plan = plan_codec.decode(text, self.set_p, self.set_r, self.grip)
+        holds = {}
+        if self.realtime:
+            sched = plan_codec.hold_schedule(text, len(prefix), self.client.last_marks, committed, len(plan),
+                                             1.0 / CONTROL_HZ)  # fmt: skip
+            holds = {committed + i: h for i, h in enumerate(sched) if h}
         if ahead:
-            self.pending, self.pending_age = plan, 0
+            self.pending, self.pending_age, self.pending_holds = plan, 0, holds
         else:
-            self.plan, self.k, self.since = plan, 0, 0
+            self.plan, self.k, self.since, self.holds = plan, 0, 0, holds
 
     def _switch_to_pending(self) -> None:
         """The plan-ahead plan was anchored at the setpoint `pending_age` steps ago: continue it from that index."""
         lead = self.pending_age
-        self.plan, self.k, self.since = self.pending, lead, lead
-        self.pending, self.pending_age = None, 0
+        self.plan, self.k, self.since, self.holds = self.pending, lead, lead, self.pending_holds
+        self.pending, self.pending_age, self.pending_holds = None, 0, {}
 
     def _forced_start_text(self) -> str:
         """The current plan's next min(K, remaining) commands, anchored at the current setpoint, as plan text."""

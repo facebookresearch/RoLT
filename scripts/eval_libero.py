@@ -7,7 +7,8 @@ Runs in the simulator environment and starts ``scripts/serve_libero.py`` with th
 
     python scripts/eval_libero.py --model <ckpt> --server_python <serve-venv>/bin/python                # K=0
     python scripts/eval_libero.py --model <ckpt> --server_python ... --plan_ahead 2 --plan_ahead_prefix  # K=2
-    add --draft <dflash draft> for DFlash speculative decoding
+    add --draft <dflash draft> for DFlash speculative decoding; --realtime to let the robot run during generation (it holds
+    whenever the plan step it needs has not been generated yet; summary.json then reports the control rate)
 
 Several GPUs: ``torchrun --nproc-per-node N scripts/eval_libero.py ...`` shards tasks over ranks (one server per GPU).
 Results: <log_dir>/<suite>/<task>/results.json and <log_dir>/summary.json (per-suite and overall success rates, and the
@@ -39,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--server_python", default=os.environ.get("ROLT_SERVE_PYTHON", sys.executable))
     p.add_argument("--gpu_mem", type=float, default=0.4, help="vLLM gpu_memory_utilization")
     p.add_argument("--draft", default=None, help="DFlash draft trained for --model (speculative decoding)")
+    p.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
     return p.parse_args()
 
 
@@ -92,6 +94,15 @@ def summarize(log_dir: str, suites: list[str]) -> dict:
     }
     timings = [t for f in Path(log_dir).glob("*/*/results.json") for t in json.loads(f.read_text()).get("timings", [])]
     out["latency"] = latency(timings)
+    steps = [s for f in Path(log_dir).glob("*/*/results.json") for s in json.loads(f.read_text()).get("steps", [])]
+    if steps:
+        from rolt.libero.evaluator import CONTROL_HZ
+
+        rates = [CONTROL_HZ * m / (m + h) for m, h in steps if m + h]
+        motion, hold = sum(m for m, _ in steps), sum(h for _, h in steps)
+        out["control_rate"] = {"hz_mean_over_episodes": round(sum(rates) / len(rates), 2),
+                               "hz_overall": round(CONTROL_HZ * motion / (motion + hold), 2), "nominal_hz": CONTROL_HZ,
+                               "motion_steps": motion, "hold_steps": hold}  # fmt: skip
     return out
 
 
@@ -127,17 +138,18 @@ def main() -> None:
             np.random.seed(7)
             env, init_states, instruction = make_env(suite, task)
             n = len(init_states) if args.max_episodes_per_task <= 0 else min(args.max_episodes_per_task, len(init_states))
-            outcomes = []
+            outcomes, steps = [], []
             client.timings = []
             for i in range(n):
-                ep = Episode(env, client, stats, instruction, args.plan_ahead, args.plan_ahead_prefix)
+                ep = Episode(env, client, stats, instruction, args.plan_ahead, args.plan_ahead_prefix, args.realtime)
                 outcomes.append(ep.run(init_states[i], MAX_STEPS[suite]))
+                steps.append([ep.motion_steps, ep.hold_steps])
                 print(f"{suite}/{task} episode {i}: {'success' if outcomes[-1] else 'failure'}", flush=True)
             env.close()
             os.makedirs(task_dir, exist_ok=True)
             with open(os.path.join(task_dir, "results.json"), "w") as f:
                 json.dump({"success": sum(outcomes), "total": len(outcomes), "episodes": outcomes,
-                           "timings": client.timings}, f)  # fmt: skip
+                           "timings": client.timings, **({"steps": steps} if args.realtime else {})}, f)  # fmt: skip
         client.shutdown()
     finally:
         server.terminate()
@@ -155,6 +167,10 @@ def main() -> None:
         lat = summary["latency"]
         print(f"latency per plan request: plan {lat['plan']['median_ms']} ms median ({lat['plan']['p90_ms']} p90), "
               f"first keyframe {lat['first_keyframe']['median_ms']} ms median ({lat['first_keyframe']['p90_ms']} p90)")
+    if "control_rate" in summary:
+        c = summary["control_rate"]
+        print(f"control rate: {c['hz_mean_over_episodes']} Hz of {c['nominal_hz']:g} (mean over episodes); "
+              f"{c['hold_steps']} hold / {c['motion_steps']} motion steps")
 
 
 if __name__ == "__main__":

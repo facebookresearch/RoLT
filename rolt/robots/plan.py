@@ -234,3 +234,32 @@ def grammar(spec: list[dict], n_joints: dict[str, int], horizon: int) -> tuple[s
     dt = "(" + "|".join(str(d) for d in range(horizon, 0, -1)) + ")"
     kf = dt + " \\| " + " \\| ".join(blocks)
     return f"{init}(; {kf})+", kf
+
+
+def hold_schedule(text: str, prefix_len: int, marks: list, first_step: int, n_steps: int, dt: float) -> list[int]:
+    """Real-time execution of a plan generated while the robot runs: the request is sent ``first_step`` control steps
+    (``dt`` seconds each) before plan step ``first_step`` is due, and step i can only run once the keyframe covering it
+    has streamed out. ``text`` is the full plan (forced start + generated), ``prefix_len`` the forced start's length,
+    ``marks`` the server's [[seconds, generated characters so far], ...]. -> hold steps to insert before each of the plan
+    steps first_step .. n_steps - 1 (one control step each)."""
+    ends, steps, pos = [], 0, 0
+    chunks = text.split(";")
+    for j, c in enumerate(chunks):
+        pos += len(c) + (j < len(chunks) - 1)
+        if j == 0:
+            continue
+        toks = c.split()
+        if not toks or not toks[0].lstrip("-").isdigit():
+            break
+        steps += max(1, int(toks[0]))
+        need = pos - prefix_len  # complete once the next ";" (or the end of the text) has streamed
+        ready = 0.0 if need <= 0 else next((t for t, n in marks if n >= need), marks[-1][0] if marks else 0.0)
+        ends.append((steps, ready))
+    done = marks[-1][0] if marks else 0.0
+    holds, now = [], first_step * dt
+    for i in range(first_step, n_steps):
+        ready = next((r for s, r in ends if s >= i + 1), done)
+        h = max(0, int(np.ceil((ready - now) / dt - 1e-9)))
+        holds.append(h)
+        now += (h + 1) * dt
+    return holds

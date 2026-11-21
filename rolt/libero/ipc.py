@@ -44,6 +44,7 @@ class PlanClient:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(path)
         self.timings: list[dict] = []
+        self.last_marks: list = []
 
     def _call(self, header: dict, images) -> dict:
         rgb = [im.convert("RGB") for im in images]
@@ -59,6 +60,7 @@ class PlanClient:
         self.timings.append({"round_trip_s": time.perf_counter() - t0, "seconds": reply["seconds"],
                              "first_keyframe_s": reply["first_keyframe_s"], "tokens": reply["tokens"],
                              "forced_start": bool(prefix)})  # fmt: skip
+        self.last_marks = reply.get("marks", [])
         return prefix + reply["text"]
 
     def prefetch(self, images) -> None:

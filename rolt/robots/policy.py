@@ -31,16 +31,18 @@ def resize(frames: list[np.ndarray], size: int) -> list[Image.Image]:
 class PlanClient:
     def __init__(self, socket: str):
         self.conn = Client(socket, family="AF_UNIX")
+        self.last_marks: list = []
 
     def __call__(self, images: list[Image.Image], instruction: str, prefix: str = "") -> tuple[str, int, float]:
-        """-> (plan text including the forced start, generated tokens, seconds)."""
+        """-> (plan text including the forced start, generated tokens, seconds); the streaming marks of the generated
+        text ([[seconds, characters], ...]) are left in ``last_marks``."""
         rgb = [im.convert("RGB") for im in images]
         msg = {"image_bytes": [im.tobytes() for im in rgb], "shapes": [[im.height, im.width] for im in rgb],
                "instruction": instruction}  # fmt: skip
         if prefix:
             msg["prefix"] = prefix
         self.conn.send(msg)
-        text, ntok, dt = self.conn.recv()
+        text, ntok, dt, self.last_marks = self.conn.recv()
         return prefix + text, ntok, dt
 
 
@@ -80,25 +82,33 @@ def robotwin_state(task_env) -> tuple[dict, dict]:
     return {s: js[s][:6] for s in "LR"}, {s: 1.0 if js[s][6] < 0.5 else -1.0 for s in "LR"}
 
 
-def execute_joint_rows(task_env, rows: np.ndarray, q_now: dict, on_step=None) -> None:
+def execute_joint_rows(task_env, rows: np.ndarray, q_now: dict, on_step=None, holds=None) -> None:
+    """``holds[k]``: row k is a real-time hold (the robot waiting for its plan); it does not count toward the task's
+    step limit."""
     for k in range(len(rows)):
         act = []
         for s, o in (("L", 0), ("R", 7)):
             act += list(q_now[s] + np.deg2rad(rows[k, o : o + 6])) + [0.0 if rows[k, o + 6] > 0 else 1.0]
         if on_step is not None:
             on_step(k, len(rows))
+        before = task_env.take_action_cnt
         task_env.take_action(np.array(act))
+        if holds is not None and holds[k] and task_env.take_action_cnt > before:
+            task_env.take_action_cnt -= 1
         if task_env.eval_success or task_env.take_action_cnt >= task_env.step_lim:
             break
 
 
 class RoboTwinPolicy:
-    """One plan per call of RoboTwin's eval(): 50 steps executed whole (K = 0), or plan-ahead K."""
+    """One plan per call of RoboTwin's eval(): 50 steps executed whole (K = 0), or plan-ahead K. ``realtime``: the robot
+    does not wait for a simulator-paused generation; each plan is scheduled against its streamed generation times
+    (plan.hold_schedule) and the robot holds its last command whenever the step it needs is not generated yet."""
 
-    def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, log_path: str = ""):
+    def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, log_path: str = "",
+                 realtime: bool = False):  # fmt: skip
         self.emb: Embodiment = ROBOTWIN
         self.gen = PlanClient(socket)
-        self.plan_ahead, self.forced_start, self.log_path = plan_ahead, forced_start, log_path
+        self.plan_ahead, self.forced_start, self.log_path, self.realtime = plan_ahead, forced_start, log_path, realtime
         if plan_ahead * 2 >= self.emb.horizon:
             raise ValueError(f"plan_ahead {plan_ahead} too large for {self.emb.horizon} steps")
         self.reset()
@@ -106,7 +116,7 @@ class RoboTwinPolicy:
     def reset(self) -> None:
         self.past_obs = []
         self.pending = None
-        self.ep = {"chunks": 0, "parse_fail": 0, "tokens": [], "seconds": []}
+        self.ep = {"chunks": 0, "parse_fail": 0, "tokens": [], "seconds": [], "motion": 0, "hold": 0}
 
     def _images(self, obs) -> list[Image.Image]:
         h = self.emb.history
@@ -120,7 +130,9 @@ class RoboTwinPolicy:
                 frames.append(f)
         return resize(frames, self.emb.img_size)
 
-    def _request(self, task_env, obs, prefix: str = "") -> tuple[np.ndarray, dict]:
+    def _request(self, task_env, obs, prefix: str = "", first_step: int = 0) -> tuple[np.ndarray, dict, dict]:
+        """-> (rows, measured joints, real-time holds {plan index: steps}); the robot runs ``first_step`` committed steps
+        while this plan is generated."""
         q_now, grip_now = robotwin_state(task_env)
         text, ntok, dt = self.gen(self._images(obs), str(task_env.get_instruction()), prefix)
         self.ep["chunks"] += 1
@@ -131,7 +143,29 @@ class RoboTwinPolicy:
             self.ep["parse_fail"] += 1
             rows = np.zeros((self.emb.horizon, 14))
             rows[:, 6], rows[:, 13] = grip_now["L"], grip_now["R"]
-        return rows, q_now
+        holds = {}
+        if self.realtime:
+            sched = plan.hold_schedule(text, len(prefix), self.gen.last_marks, first_step, self.emb.horizon,
+                                       1.0 / self.emb.fps)  # fmt: skip
+            holds = {first_step + i: h for i, h in enumerate(sched) if h}
+            if first_step == 0:  # waiting before the first step: hold the current joints and grippers
+                holds["row0"] = np.concatenate([np.zeros(6), [grip_now["L"]], np.zeros(6), [grip_now["R"]]])
+        return rows, q_now, holds
+
+    def _execute(self, task_env, rows: np.ndarray, q: dict, start: int, n: int, holds: dict, on_step=None) -> None:
+        """Plan rows start .. start + n - 1, each preceded by its real-time hold steps (repeating the previous command)."""
+        seq, mask = [], []
+        for i in range(start, start + n):
+            hold_row = rows[i - 1] if i > 0 else holds.get("row0")
+            for _ in range(holds.get(i, 0)):
+                seq.append(hold_row)
+                mask.append(True)
+            seq.append(rows[i])
+            mask.append(False)
+        if seq:
+            execute_joint_rows(task_env, np.stack(seq), q, on_step, mask)
+        self.ep["hold"] += sum(mask)
+        self.ep["motion"] += len(mask) - sum(mask)
 
     def _done(self, task_env) -> bool:
         return bool(task_env.eval_success) or task_env.take_action_cnt >= task_env.step_lim
@@ -147,21 +181,22 @@ class RoboTwinPolicy:
         if self.plan_ahead:
             self._step_ahead(task_env, obs)
         else:
-            rows, q_now = self._request(task_env, obs)
-            execute_joint_rows(task_env, rows, q_now, self._capture(task_env))
+            rows, q_now, holds = self._request(task_env, obs)
+            self._execute(task_env, rows, q_now, 0, len(rows), holds, self._capture(task_env))
         if self._done(task_env):
             self.finish_episode(type(task_env).__name__, bool(task_env.eval_success))
 
     def _step_ahead(self, task_env, obs) -> None:
         K = self.plan_ahead
         if self.pending is None:
-            rows, q_anchor = self._request(task_env, obs)
+            rows, q_anchor, holds = self._request(task_env, obs)
             start = 0
         else:
-            (rows, q_anchor), self.pending, start = self.pending, None, K
-        seg = rows[start : self.emb.horizon]
-        head, tail = seg[: len(seg) - K], seg[len(seg) - K :]
-        execute_joint_rows(task_env, head, q_anchor, self._capture(task_env))
+            (rows, q_anchor, holds), self.pending, start = self.pending, None, K
+        n = self.emb.horizon - start
+        n_head = n - K
+        head, tail = rows[start : start + n_head], rows[start + n_head : self.emb.horizon]
+        self._execute(task_env, rows, q_anchor, start, n_head, holds, self._capture(task_env))
         if self._done(task_env):
             return
         q_meas, grip_now = robotwin_state(task_env)
@@ -170,16 +205,17 @@ class RoboTwinPolicy:
         if len(head):
             q_req = {s: q_anchor[s] + np.deg2rad(head[-1, o : o + 6]) for s, o in (("L", 0), ("R", 7))}
         prefix = robotwin_forced_start(tail, q_anchor, q_req, grip_now) if self.forced_start and len(tail) else ""
-        new_rows, _ = self._request(task_env, task_env.get_obs(), prefix)
-        execute_joint_rows(task_env, tail, q_anchor, None)
-        self.pending = (new_rows, q_req)
+        new_rows, _, new_holds = self._request(task_env, task_env.get_obs(), prefix, first_step=K)
+        self._execute(task_env, rows, q_anchor, start + n_head, len(tail), holds)
+        self.pending = (new_rows, q_req, new_holds)
 
     def finish_episode(self, task: str, success: bool) -> None:
         if not self.log_path or not self.ep["chunks"]:
             return
         rec = {"task": task, "chunks": self.ep["chunks"], "parse_fail": self.ep["parse_fail"],
                "mean_tokens": float(np.mean(self.ep["tokens"])), "mean_seconds": float(np.mean(self.ep["seconds"])),
-               "seconds": [round(float(s), 4) for s in self.ep["seconds"]], "success": success}  # fmt: skip
+               "seconds": [round(float(s), 4) for s in self.ep["seconds"]], "motion_steps": self.ep["motion"],
+               "hold_steps": self.ep["hold"], "success": success}  # fmt: skip
         with open(self.log_path, "a") as fh:
             fh.write(json.dumps(rec) + "\n")
 
@@ -266,12 +302,15 @@ def gr1_forced_start(prev: np.ndarray, q0: dict, K: int, n_exec: int) -> str:
 
 
 class GR1Policy:
-    """StarVLA-protocol GR-1 policy: one (16, 29) chunk per request, of which the client executes ``n_exec``."""
+    """StarVLA-protocol GR-1 policy: one (16, 29) chunk per request, of which the client executes ``n_exec``.
+    ``realtime``: real-time hold steps (repeating the previous command, plan.hold_schedule) are placed inside the chunk
+    where the plan step due has not been generated yet; ``chunk_holds`` is how many of the executed rows are holds."""
 
     def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, n_exec: int = 12,
-                 plan_log: str = ""):  # fmt: skip
+                 plan_log: str = "", realtime: bool = False):  # fmt: skip
         self.gen = PlanClient(socket)
-        self.plan_ahead, self.forced_start, self.n_exec = plan_ahead, forced_start, n_exec
+        self.plan_ahead, self.forced_start, self.n_exec, self.realtime = plan_ahead, forced_start, n_exec, realtime
+        self.chunk_holds = 0
         self.sessions: dict[str, dict] = {}
         self.prev_rows: dict[str, np.ndarray] = {}
         self.plan_log = open(plan_log, "a") if plan_log else None
@@ -297,12 +336,28 @@ class GR1Policy:
         last = self.sessions.get(session)
         hold = None if last is None else np.concatenate([last[name] for name, _ in GR1_PARTS])
         rows, n = gr1_rows(text, gr1_state(state, 0 if K else -1), hold)
+        before_k = rows[K - 1] if K else (hold if hold is not None else rows[0])
         if K:
             rows = np.concatenate([rows[K:], np.repeat(rows[-1:], K, axis=0)])
             self.prev_rows[session] = rows
         self.sessions[session] = split_gr1(rows[min(self.n_exec, GR1.horizon) - 1])
+        self.chunk_holds = 0
+        if self.realtime:
+            rows = self._with_holds(text, len(prefix), rows, before_k)
         if self.plan_log is not None:
             self.plan_log.write(json.dumps({"session": session, "tokens": int(ntok), "gen_s": round(float(dt), 3),
-                                            "decoded_steps": n, "text": text}) + "\n")  # fmt: skip
+                                            "decoded_steps": n, "hold_steps": self.chunk_holds, "text": text}) + "\n")  # fmt: skip
             self.plan_log.flush()
         return rows
+
+    def _with_holds(self, text: str, prefix_len: int, rows: np.ndarray, before: np.ndarray) -> np.ndarray:
+        """rows[j] is plan step K + j. -> the n_exec plan rows with the scheduled holds inserted (each repeats the
+        previous command), so the client executes n_exec + chunk_holds rows."""
+        K = self.plan_ahead
+        sched = plan.hold_schedule(text, prefix_len, self.gen.last_marks, K, K + self.n_exec, 1.0 / GR1.fps)
+        out, prev = [], before
+        for j, h in enumerate(sched):
+            out += [prev] * h + [rows[j]]
+            prev = rows[j]
+        self.chunk_holds = sum(sched)
+        return np.stack(out)

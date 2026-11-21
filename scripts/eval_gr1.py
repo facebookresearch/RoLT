@@ -128,7 +128,21 @@ def run_client(a) -> int:
         return orig_reset(self, *ra, **kw)
 
     MultiStepWrapper.reset = reset
-    policy = GR1Policy(a.socket, a.plan_ahead, a.forced_start, N_ACTION_STEPS, a.plan_log)
+    policy = GR1Policy(a.socket, a.plan_ahead, a.forced_start, N_ACTION_STEPS, a.plan_log, a.realtime)
+    if a.realtime:  # chunks grow by their hold steps, which do not count toward the episode's step limit
+        orig_step = MultiStepWrapper.step
+
+        def step(self, action):
+            self.n_action_steps = N_ACTION_STEPS + policy.chunk_holds
+            if self.max_episode_steps is not None:
+                self.max_episode_steps += policy.chunk_holds
+            return orig_step(self, action)
+
+        def reset_limit(self, *ra, **kw):
+            self.max_episode_steps = MAX_EPISODE_STEPS
+            return reset(self, *ra, **kw)
+
+        MultiStepWrapper.step, MultiStepWrapper.reset = step, reset_limit
     session = f"{env_name}:{os.getpid()}"
     seen = [0]
 
@@ -144,6 +158,7 @@ def run_client(a) -> int:
             seen[0] = len(resets)
             rows = [policy.act(list(ex["image"]), ex["lang"], ex["state"], session, reset_now)
                     for ex in vla_input["examples"]]  # fmt: skip
+            model.n_action_steps = len(rows[0]) if a.realtime else N_ACTION_STEPS
             return {"data": {"actions": np.stack(rows)}}
 
     M2R.WebsocketClientPolicy = LocalPolicy
@@ -180,6 +195,12 @@ def write_summary(out: Path, tasks: list[str], a) -> None:
                float(np.mean([r["success_rate"] for r in recs.values()])) if recs else None,
                "per_task": {t: r["success_rate"] for t, r in recs.items()}, "scene_seed": a.scene_seed,
                "plan_ahead": a.plan_ahead, "forced_start": a.forced_start, "num_episodes": a.num_episodes}  # fmt: skip
+    if a.realtime:
+        reqs = [json.loads(line) for p in (out / "logs").glob("*.plans.jsonl") for line in open(p) if line.strip()]
+        hold = sum(r.get("hold_steps", 0) for r in reqs)
+        total = N_ACTION_STEPS * len(reqs) + hold
+        summary["control_rate"] = {"hz": round(20.0 * (total - hold) / max(total, 1), 2), "nominal_hz": 20.0,
+                                   "executed_steps": total, "hold_steps": hold, "requests": len(reqs)}  # fmt: skip
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(f"[rolt] {len(recs)}/{len(tasks)} tasks, {s}/{n} episodes = {summary['success_rate']}", flush=True)
 
@@ -188,7 +209,7 @@ def client_cmd(a, task: str, offset: int, n: int, res: Path, plan_log: Path) -> 
     return [sys.executable, str(Path(__file__).resolve()), "--client_task", task, "--episode_offset", str(offset),
             "--num_episodes", str(n), "--result_json", str(res), "--plan_log", str(plan_log), "--socket", a.socket,
             "--scene_seed", str(a.scene_seed), "--plan_ahead", str(a.plan_ahead),
-            *(["--forced_start"] if a.forced_start else [])]  # fmt: skip
+            *(["--forced_start"] if a.forced_start else []), *(["--realtime"] if a.realtime else [])]  # fmt: skip
 
 
 def run_all(a) -> int:
@@ -247,6 +268,7 @@ def main() -> int:
     ap.add_argument("--starvla_root", default=os.environ.get("STARVLA_ROOT", ""))
     ap.add_argument("--plan_ahead", type=int, default=0, help="K (K=5 model: 5)")
     ap.add_argument("--forced_start", action="store_true")
+    ap.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
     ap.add_argument("--scene_seed", type=int, default=0, help="fixed scene set (reported: mean over 0, 1, 2)")
     ap.add_argument("--tasks", default="", help="colon-separated subset (default: all 24)")
     ap.add_argument("--num_episodes", type=int, default=50, help="episodes per task")
