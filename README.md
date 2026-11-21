@@ -90,7 +90,7 @@ Measured with this code (full protocols, greedy, bf16, vLLM 0.23):
 
 | Benchmark | Plan length | Generation per plan, no draft → DFlash | Accuracy with DFlash | Without |
 |---|---|---|---|---|
-| RoboTwin 2.0, K=3 forced start (H100, closed loop) | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.9% | 88.8% |
+| RoboTwin 2.0, K=3 forced start (H100, closed loop) | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.8% | 88.8% |
 | RoboCasa GR-1, K=5 forced start (H100, closed loop) | ~90 tokens | 494 → 299 ms (median), 1.7× | 59.2% | 59.9% |
 | LIBERO, K=2 forced start (A100; the 1,500-step fine-tune `fs3_ft` and its draft) | ~25 tokens | ~233 → ~212 ms, 1.1× | 98.6% | 98.6% |
 
