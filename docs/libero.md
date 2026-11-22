@@ -95,5 +95,6 @@ Real time (`--realtime`): the simulator no longer stands in for a fast enough mo
 own measured generation: the server streams the plan and records when every keyframe is complete, the robot keeps
 executing the K committed steps, and whenever the step it needs next has not been generated yet it holds its setpoint
 for as many 50 ms control steps as the wait lasts. Hold steps do not count toward the step budget. `summary.json` then
-adds `control_rate` (motion steps / all steps x 20 Hz). Measured on one H100 with DFlash, K=2, forced start: 18.3 Hz,
-first new keyframe after 104 ms (median).
+adds `control_rate` (motion steps / all steps x 20 Hz; the wait for an episode's first plan is reported separately as
+`startup_hold_steps`). `--encoder_graphs` adds vision-encoder CUDA graphs on the server. Measured on H100 with DFlash and
+forced start: 18.7 Hz at K=2, 19.4 Hz at K=2 with encoder graphs, 20.0 Hz at K=3 with encoder graphs.

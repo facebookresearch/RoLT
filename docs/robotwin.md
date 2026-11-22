@@ -128,6 +128,8 @@ Real time (`--realtime` on both `serve_robots.py` and `eval_robotwin.py`): the s
 executing the K committed steps; whenever the plan step it needs has not been generated yet, it holds its last command
 for as many 1/15 s control steps as the wait lasts. Hold steps do not count toward the task's step limit.
 `episodes/*.policy.jsonl` records motion and hold steps per episode and `summary.json` adds `control_rate`.
+`--prefetch_history` (evaluator) and `--encoder_graphs` (server) speed generation up. Measured on H100 with DFlash, K=3,
+forced start, all speed-ups: 15.0 Hz, 88.5% (official protocol).
 
 ## Expected results
 
