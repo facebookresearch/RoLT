@@ -94,7 +94,7 @@ Measured with this code (full protocols, greedy, bf16, vLLM 0.23, H100):
 |---|---|---|---|---|
 | RoboTwin 2.0, K=3 forced start | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.8% | 88.8% |
 | RoboCasa GR-1, K=5 forced start | ~90 tokens | 494 → 299 ms (median), 1.7× | 59.2% | 59.9% |
-| LIBERO, K=2 forced start | ~25 tokens | 133 → 106 ms (median), 1.25× | 98.6% | 98.85% |
+| LIBERO, K=2 forced start (mean of 3 runs) | ~25 tokens | 133 → 106 ms (median), 1.25× | 98.7% | 99.0% |
 
 DFlash pays off for long plans (RoboTwin, GR-1). On LIBERO most of the time is the image prefill, which DFlash does not
 shorten. Every evaluator reports per-request generation times (LIBERO: `summary.json`; RoboTwin: `episodes/*.policy.jsonl`;
@@ -125,16 +125,17 @@ rate (LIBERO uses one per GPU anyway); accuracy comes from the full protocols.
 
 | Benchmark | K | Control rate | Plan latency p50 / p90 | Accuracy | Without real-time |
 |---|---|---|---|---|---|
-| LIBERO (`rolt-libero-k2` + `rolt-libero-k2-dflash`) | 2 | 18.6 of 20 Hz | first keyframe 105 / 123 ms | 98.45% | 98.85% |
-| LIBERO | 3 | 19.95 of 20 Hz | first keyframe 102 / 120 ms | 98.5% | 98.85% |
+| LIBERO (`rolt-libero-k2` + `rolt-libero-k2-dflash`) | 2 | 18.6 of 20 Hz | first keyframe 105 / 123 ms | 98.45% | 99.0% |
+| LIBERO (mean of 3 runs) | 3 | 19.95 of 20 Hz | first keyframe 102 / 120 ms | 98.45% | 99.0% |
 | RoboTwin 2.0 (`rolt-robotwin-k3`) | 3 | 15.0 of 15 Hz | 205 / 376 ms | 88.5% | 88.8% |
 | RoboTwin 2.0 | 4 | 15.0 of 15 Hz | 195 / 346 ms | 88.5% | 88.8% |
 | RoboCasa GR-1 (`rolt-gr1-k5`) | 5 | 20.0 of 20 Hz | 163 / 209 ms | 59.9% | 59.2% |
 | RoboCasa GR-1 | 6 | 20.0 of 20 Hz | 163 / 204 ms | 58.9% | 59.2% |
 
 "Without real-time" is the same checkpoint and draft with the simulator paused during generation, except LIBERO, where it
-is the checkpoint without DFlash (98.85%; the reported number is 98.97%). None of the differences is significant (paired
-by episode). Many simulators sharing one server slow generation down: with the eval's default 15 simulators per GPU,
+is the checkpoint without DFlash (99.0% over 3 runs; the reported number is 98.97%). On the robots none of the
+differences is significant (paired by episode). On LIBERO, 3 runs per setting show a small real cost: DFlash -0.3 points
+and K=3 instead of K=2 -0.3 points, each not significant alone, together -0.6 points (p=0.01). Many simulators sharing one server slow generation down: with the eval's default 15 simulators per GPU,
 GR-1 runs at 18.7 Hz (K=5) and 19.3 Hz (K=6).
 
 ## Checkpoints
@@ -156,6 +157,7 @@ from the public z-lab Qwen3.5-4B-DFlash draft:
 
 | Name | Serves |
 |---|---|
+| `rolt-libero-k2-dflash` | `rolt-libero-k2` |
 | `rolt-robotwin-k3-dflash` | `rolt-robotwin-k3` |
 | `rolt-gr1-k5-dflash` | `rolt-gr1-k5` |
 
