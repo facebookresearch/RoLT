@@ -96,5 +96,6 @@ own measured generation: the server streams the plan and records when every keyf
 executing the K committed steps, and whenever the step it needs next has not been generated yet it holds its setpoint
 for as many 50 ms control steps as the wait lasts. Hold steps do not count toward the step budget. `summary.json` then
 adds `control_rate` (motion steps / all steps x 20 Hz; the wait for an episode's first plan is reported separately as
-`startup_hold_steps`). `--encoder_graphs` adds vision-encoder CUDA graphs on the server. Measured on H100 with DFlash and
-forced start: 18.7 Hz at K=2, 19.4 Hz at K=2 with encoder graphs, 20.0 Hz at K=3 with encoder graphs.
+`startup_hold_steps`). Measured on H100 with `rolt-libero-k2` + `--draft rolt-libero-k2-dflash` and forced start: K=2
+18.6 Hz, 98.45%; K=3 19.95 Hz, 98.5% (98.85% without DFlash and real-time). `--encoder_graphs` (vision-encoder CUDA
+graphs) adds ~0.7 Hz but cost about 0.3 points of accuracy, so it is off by default.

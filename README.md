@@ -78,21 +78,23 @@ the evaluation commands.
 
 Both plan servers take `--draft <dflash draft>`: DFlash speculative decoding with a small draft model trained for the
 checkpoint (15 drafted tokens per step, verified greedily by the full model). Accuracy stays at the level of decoding
-without the draft; the plan servers then also switch to the settings DFlash needs (FlashAttention 2, Triton
-linear-attention kernel, prefix caching off for the robot server).
+without the draft; the plan servers then also switch to the settings DFlash needs (prefix caching off for the robot
+server, FlashAttention 2 and the Triton linear-attention kernel; `--fa3_no_aot` keeps FlashAttention 3 with its
+ahead-of-time scheduler off instead, which measured no better on GR-1).
 
 ```bash
-python scripts/eval_libero.py --model <ckpt> --draft <draft> --server_python envs/serve/bin/python --plan_ahead 2 --plan_ahead_prefix
+python scripts/eval_libero.py --model checkpoints/rolt-libero-k2 --draft checkpoints/rolt-libero-k2-dflash \
+    --server_python envs/serve/bin/python --plan_ahead 2 --plan_ahead_prefix
 python scripts/serve_robots.py --ckpt checkpoints/rolt-robotwin-k3 --draft checkpoints/rolt-robotwin-k3-dflash --socket /tmp/rolt_rt.sock
 ```
 
-Measured with this code (full protocols, greedy, bf16, vLLM 0.23):
+Measured with this code (full protocols, greedy, bf16, vLLM 0.23, H100):
 
 | Benchmark | Plan length | Generation per plan, no draft → DFlash | Accuracy with DFlash | Without |
 |---|---|---|---|---|
-| RoboTwin 2.0, K=3 forced start (H100, closed loop) | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.8% | 88.8% |
-| RoboCasa GR-1, K=5 forced start (H100, closed loop) | ~90 tokens | 494 → 299 ms (median), 1.7× | 59.2% | 59.9% |
-| LIBERO, K=2 forced start (A100; the 1,500-step fine-tune `fs3_ft` and its draft) | ~25 tokens | ~233 → ~212 ms, 1.1× | 98.6% | 98.6% |
+| RoboTwin 2.0, K=3 forced start | ~216 tokens | 1,634 → 412 ms (episode mean, median), 4.0× | 88.8% | 88.8% |
+| RoboCasa GR-1, K=5 forced start | ~90 tokens | 494 → 299 ms (median), 1.7× | 59.2% | 59.9% |
+| LIBERO, K=2 forced start | ~25 tokens | 133 → 106 ms (median), 1.25× | 98.6% | 98.85% |
 
 DFlash pays off for long plans (RoboTwin, GR-1). On LIBERO most of the time is the image prefill, which DFlash does not
 shorten. Every evaluator reports per-request generation times (LIBERO: `summary.json`; RoboTwin: `episodes/*.policy.jsonl`;
@@ -115,22 +117,25 @@ Speed-ups:
   does this.
 - **Output-layer pruning** (`--prune_lm_head`, GR-1): logits only for the plan's tokens. RoboTwin and LIBERO always prune.
 - **Vision-encoder CUDA graphs** (`--encoder_graphs`, both servers): vLLM 0.23 has shown rare runaway replies with them,
-  so every summary counts `runaway_plans` (0 in all runs below).
+  so every summary counts `runaway_plans` (0 in all runs below). On LIBERO they cost about 0.3 points of accuracy (both
+  models tested) for ~0.7 Hz, so the LIBERO rows below leave them off.
 
-Measured on H100 with DFlash and forced start, using all speed-ups. Control rate is with one simulator per GPU (LIBERO
-uses one per GPU anyway); accuracy comes from the full protocols.
+Measured on H100 with DFlash and forced start. Robot rows use all speed-ups, with one simulator per GPU for the control
+rate (LIBERO uses one per GPU anyway); accuracy comes from the full protocols.
 
 | Benchmark | K | Control rate | Plan latency p50 / p90 | Accuracy | Without real-time |
 |---|---|---|---|---|---|
-| LIBERO (`fs3_ft_lr125e5` + draft) | 2 | 19.4 of 20 Hz | first keyframe 93 / 111 ms | 98.2% | 98.6% |
-| LIBERO | 3 | 20.0 of 20 Hz | first keyframe 90 / 110 ms | 98.1% | 98.6% |
+| LIBERO (`rolt-libero-k2` + `rolt-libero-k2-dflash`) | 2 | 18.6 of 20 Hz | first keyframe 105 / 123 ms | 98.45% | 98.85% |
+| LIBERO | 3 | 19.95 of 20 Hz | first keyframe 102 / 120 ms | 98.5% | 98.85% |
 | RoboTwin 2.0 (`rolt-robotwin-k3`) | 3 | 15.0 of 15 Hz | 205 / 376 ms | 88.5% | 88.8% |
 | RoboTwin 2.0 | 4 | 15.0 of 15 Hz | 195 / 346 ms | 88.5% | 88.8% |
 | RoboCasa GR-1 (`rolt-gr1-k5`) | 5 | 20.0 of 20 Hz | 163 / 209 ms | 59.9% | 59.2% |
 | RoboCasa GR-1 | 6 | 20.0 of 20 Hz | 163 / 204 ms | 58.9% | 59.2% |
 
-None of the accuracy differences is significant (paired by episode). Many simulators sharing one server slow generation
-down: with the eval's default 15 simulators per GPU, GR-1 runs at 18.7 Hz (K=5) and 19.3 Hz (K=6).
+"Without real-time" is the same checkpoint and draft with the simulator paused during generation, except LIBERO, where it
+is the checkpoint without DFlash (98.85%; the reported number is 98.97%). None of the differences is significant (paired
+by episode). Many simulators sharing one server slow generation down: with the eval's default 15 simulators per GPU,
+GR-1 runs at 18.7 Hz (K=5) and 19.3 Hz (K=6).
 
 ## Checkpoints
 

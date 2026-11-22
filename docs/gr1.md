@@ -146,7 +146,8 @@ time it is due, the executed chunk gets hold steps (the previous command repeate
 request still executes its 12 plan steps; hold steps do not count toward the 720-step limit. `logs/*.plans.jsonl`
 records the hold steps per request and `summary.json` adds `control_rate`. `--prefetch_history` (evaluator),
 `--prune_lm_head` and `--encoder_graphs` (server) speed generation up. Measured on H100 with DFlash, K=5, forced start,
-all speed-ups: 20.0 Hz with one simulator per GPU (18.7 Hz with 15), 59.9% (3 scene sets).
+all speed-ups: 20.0 Hz with one simulator per GPU (18.7 Hz with 15), 59.9% (3 scene sets). With `--draft` the server
+uses FlashAttention 2; `--fa3_no_aot` (FlashAttention 3 without its ahead-of-time scheduler) measured 59.3%, no better.
 
 ## Expected results
 
