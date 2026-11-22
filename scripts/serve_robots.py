@@ -9,8 +9,9 @@ forced start "prefix": whole keyframes only). Engine settings
 follow the reported runs per benchmark: RoboTwin with the LM head pruned to the plan alphabet, LLM CUDA graphs up to 2048
 tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences. ``--draft`` adds
 DFlash speculative decoding (15 tokens per step) with a draft trained for this checkpoint, plus the settings DFlash needs
-(FlashAttention 2, Triton linear-attention prefill, prefix caching off: FlashAttention 3 breaks DFlash verification and
-prefix caching with the plan grammar corrupts some continuations).
+(FlashAttention 2, or FlashAttention 3 without its ahead-of-time scheduler with ``--fa3_no_aot``; Triton linear-attention
+prefill; prefix caching off: FA3's ahead-of-time scheduler breaks DFlash verification and prefix caching with the plan
+grammar corrupts some continuations).
 
   python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock [--draft <dflash draft>]
 """
@@ -61,6 +62,9 @@ def main() -> int:
     ap.add_argument("--draft", default=None, help="DFlash draft trained for --ckpt (speculative decoding)")
     ap.add_argument("--realtime", action="store_true", help="one request at a time (batch-1 latency, for real-time evals)")
     ap.add_argument("--prune_lm_head", action="store_true", help="GR-1: logits only for the plan tokens (RoboTwin always)")
+    ap.add_argument("--fa3_no_aot", action="store_true",
+                    help="with --draft: keep vLLM's default attention (FlashAttention 3 on H100) and turn off its "
+                         "ahead-of-time scheduling, which breaks DFlash verification, instead of switching to FA2")
     ap.add_argument("--encoder_graphs", action="store_true",
                     help="CUDA graphs for the vision encoder (faster; vLLM 0.23 has shown rare runaway replies with them)")
     a = ap.parse_args()
@@ -85,7 +89,19 @@ def main() -> int:
         extra["compilation_config"] = {**extra.get("compilation_config", {}), "cudagraph_mm_encoder": True}
     if a.draft:
         extra.update(speculative_config={"method": "dflash", "model": a.draft, "num_speculative_tokens": 15},
-                     attention_config={"flash_attn_version": 2}, gdn_prefill_backend="triton")  # fmt: skip
+                     gdn_prefill_backend="triton")  # fmt: skip
+        if a.fa3_no_aot:
+            from vllm.v1.attention.backends import flash_attn
+
+            builder_init = flash_attn.FlashAttentionMetadataBuilder.__init__
+
+            def init_no_aot(self, *args, **kwargs):
+                builder_init(self, *args, **kwargs)
+                self.aot_schedule = False
+
+            flash_attn.FlashAttentionMetadataBuilder.__init__ = init_no_aot
+        else:
+            extra["attention_config"] = {"flash_attn_version": 2}
     llm = LLM(model=a.ckpt, dtype="bfloat16", max_model_len=4096, gpu_memory_utilization=a.gpu_mem,
               limit_mm_per_prompt={"image": n_images}, mm_processor_kwargs={"size": size}, max_num_seqs=a.max_batch,
               enable_prefix_caching=not a.draft, seed=0, **extra)  # fmt: skip

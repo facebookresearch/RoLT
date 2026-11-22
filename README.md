@@ -98,6 +98,40 @@ DFlash pays off for long plans (RoboTwin, GR-1). On LIBERO most of the time is t
 shorten. Every evaluator reports per-request generation times (LIBERO: `summary.json`; RoboTwin: `episodes/*.policy.jsonl`;
 GR-1: `logs/*.plans.jsonl`).
 
+## Real-time evaluation (optional)
+
+By default the simulator pauses while a plan is generated. With `--realtime` (on the plan server and the evaluator) each
+plan is instead scheduled against its own measured generation:
+- **Server:** generates one request at a time (batch 1, as for a single robot), streams the plan, and records when every
+  keyframe is complete.
+- **Robot:** keeps executing the K committed steps. Whenever the plan step it needs next has not been generated yet, it
+  holds its last command for whole control steps until it has.
+- **Accounting:** control rate = motion steps / (motion + hold steps) x the nominal rate, over every plan request. The
+  wait for an episode's first plan can't be hidden by plan-ahead, so it is logged separately (`startup_hold_steps`) and
+  not counted. Hold steps never count toward step limits.
+
+Speed-ups:
+- **History prefetch** (`--prefetch_history`, robots): encodes the older history frame before the request. LIBERO always
+  does this.
+- **Output-layer pruning** (`--prune_lm_head`, GR-1): logits only for the plan's tokens. RoboTwin and LIBERO always prune.
+- **Vision-encoder CUDA graphs** (`--encoder_graphs`, both servers): vLLM 0.23 has shown rare runaway replies with them,
+  so every summary counts `runaway_plans` (0 in all runs below).
+
+Measured on H100 with DFlash and forced start, using all speed-ups. Control rate is with one simulator per GPU (LIBERO
+uses one per GPU anyway); accuracy comes from the full protocols.
+
+| Benchmark | K | Control rate | Plan latency p50 / p90 | Accuracy | Without real-time |
+|---|---|---|---|---|---|
+| LIBERO (`fs3_ft_lr125e5` + draft) | 2 | 19.4 of 20 Hz | first keyframe 93 / 111 ms | 98.2% | 98.6% |
+| LIBERO | 3 | 20.0 of 20 Hz | first keyframe 90 / 110 ms | 98.1% | 98.6% |
+| RoboTwin 2.0 (`rolt-robotwin-k3`) | 3 | 15.0 of 15 Hz | 205 / 376 ms | 88.5% | 88.8% |
+| RoboTwin 2.0 | 4 | 15.0 of 15 Hz | 195 / 346 ms | 88.5% | 88.8% |
+| RoboCasa GR-1 (`rolt-gr1-k5`) | 5 | 20.0 of 20 Hz | 163 / 209 ms | 59.9% | 59.2% |
+| RoboCasa GR-1 | 6 | 20.0 of 20 Hz | 163 / 204 ms | 58.9% | 59.2% |
+
+None of the accuracy differences is significant (paired by episode). Many simulators sharing one server slow generation
+down: with the eval's default 15 simulators per GPU, GR-1 runs at 18.7 Hz (K=5) and 19.3 Hz (K=6).
+
 ## Checkpoints
 
 Each checkpoint is a Hugging Face directory (`model.safetensors`, config, tokenizer / processor, `dataset_stats.json`).
