@@ -5,7 +5,7 @@ model_id: Qwen/Qwen3.5-4B
 pack_dir: data/gr1_pack
 video_root: data/gr1
 sampling: per_dataset
-sampler: stratified
+sampler: legacy
 
 output_dir: outputs/gr1_k0
 max_steps: 23516
