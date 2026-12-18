@@ -23,10 +23,6 @@
 
 </div>
 
-<p align="center">
-  <img src="assets/teaser.gif" width="100%" alt="RoLT rollouts">
-</p>
-
 <h3 align="center">Outperforms VLAs with the same backbone<br>at max control rate (15–20 Hz) on 3 benchmarks / robots</h3>
 
 <p align="center">
@@ -35,8 +31,6 @@
     <img src="assets/results.svg" width="880" alt="Real-time success rates: LIBERO 98.5%, RoboTwin 2.0 88.5%, RoboCasa GR-1 59.9%">
   </picture>
 </p>
-
-<p align="center"><b>▶ Full demo</b></p>
 
 <!-- Demo video: in the GitHub web editor, replace the next line by dragging the mp4 into the editor. -->
 https://github.com/user-attachments/assets/REPLACE-WITH-DEMO-VIDEO
