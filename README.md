@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="112" alt="RoLT logo">
-
-<h1>RoLT: Robot Learning with Text</h1>
+<h1><img src="assets/logo.svg" width="56" align="absmiddle" alt="RoLT logo">&nbsp; RoLT: Robot Learning with Text</h1>
 
 <p><b>A vision-language model that writes robot motion as plain text, and runs it in real time.</b></p>
 
