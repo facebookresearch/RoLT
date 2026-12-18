@@ -14,11 +14,11 @@
 <a href="#citation">Citation</a>
 </p>
 
-<h3>Don't work on VLAs, just VLMs.</h3>
+<h3>Key message: Don't work on VLAs, just use VLMs!</h3>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/needs-dark.svg">
-  <img src="assets/needs.svg" width="880" alt="Robot learning only needs a standard, small, open VLM, sparse actions written as text, and 2 history images. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
+  <img src="assets/needs.svg" width="880" alt="Robot learning only needs standard VLMs, sparse actions written as text, and 2 history images. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
 </picture>
 
 </div>
@@ -27,13 +27,13 @@
   <img src="assets/teaser.gif" width="100%" alt="RoLT rollouts">
 </p>
 
+<h3 align="center">Outperforms VLAs with the same backbone<br>at max control rate (15–20 Hz) on 3 benchmarks / robots</h3>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
     <img src="assets/results.svg" width="880" alt="Real-time success rates: LIBERO 98.5%, RoboTwin 2.0 88.5%, RoboCasa GR-1 59.9%">
   </picture>
-  <br>
-  <sub>Success rate with the robot never waiting for the model: real-time execution at the full control rate on one H100.</sub>
 </p>
 
 <p align="center"><b>▶ Full demo</b></p>
