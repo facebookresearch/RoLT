@@ -33,7 +33,11 @@
 </p>
 
 <!-- Demo video: in the GitHub web editor, replace the next line by dragging the mp4 into the editor. -->
-https://github.com/user-attachments/assets/REPLACE-WITH-DEMO-VIDEO
+
+
+https://github.com/user-attachments/assets/2d130aef-5e98-4ac6-a9dd-8c4483757796
+
+
 
 ## Quick start
 
