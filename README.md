@@ -27,8 +27,9 @@ Planning a few steps ahead keeps the robot moving at its full control rate.
 
 </div>
 
-<!-- Demo video: in the GitHub web editor, replace the next line by dragging the mp4 into the editor. -->
-https://github.com/user-attachments/assets/REPLACE-WITH-DEMO-VIDEO
+<p align="center">
+  <img src="assets/teaser.gif" width="100%" alt="RoLT rollouts">
+</p>
 
 <p align="center">
   <picture>
@@ -38,6 +39,11 @@ https://github.com/user-attachments/assets/REPLACE-WITH-DEMO-VIDEO
   <br>
   <sub>Success rate with the robot never waiting for the model: real-time execution at the full control rate on one H100.</sub>
 </p>
+
+<p align="center"><b>▶ Full demo</b></p>
+
+<!-- Demo video: in the GitHub web editor, replace the next line by dragging the mp4 into the editor. -->
+https://github.com/user-attachments/assets/REPLACE-WITH-DEMO-VIDEO
 
 ## Quick start
 
