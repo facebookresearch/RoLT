@@ -2,18 +2,9 @@
 
 <h1><img src="assets/logo.svg" width="56" align="absmiddle" alt="RoLT logo">&nbsp; RoLT: Robot Learning with Text</h1>
 
-<p><b>A vision-language model that writes robot motion as plain text, and runs it in real time.</b></p>
-
-<p>
-RoLT fine-tunes an off-the-shelf VLM (Qwen3.5-4B) to write the robot's next motion as a short line of text:<br>
-a few keyframes the robot interpolates between. No action head, no new tokens.<br>
-Planning a few steps ahead keeps the robot moving at its full control rate.
-</p>
-
 <p>
 <a href="#"><img src="https://img.shields.io/badge/Paper-arXiv-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"></a>
-<a href="#"><img src="https://img.shields.io/badge/Project-Page-2a78d6?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Project page"></a>
-<a href="#"><img src="https://img.shields.io/badge/%F0%9F%A4%97_Models-Hugging_Face-ffcc4d?style=for-the-badge" alt="Models on Hugging Face"></a>
+<a href="#"><img src="https://img.shields.io/badge/%F0%9F%A4%97_Models-Coming_soon-ffcc4d?style=for-the-badge" alt="Models: coming soon"></a>
 <a href="#license"><img src="https://img.shields.io/badge/License-TBD-6e7781?style=for-the-badge" alt="License"></a>
 </p>
 
@@ -22,6 +13,13 @@ Planning a few steps ahead keeps the robot moving at its full control rate.
 <a href="docs/README.md">Docs</a> &nbsp;·&nbsp;
 <a href="#citation">Citation</a>
 </p>
+
+<h3>Don't work on VLAs, just VLMs.</h3>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/needs-dark.svg">
+  <img src="assets/needs.svg" width="880" alt="Robot learning only needs a standard, small, open VLM, sparse actions written as text, and 2 history images. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
+</picture>
 
 </div>
 
