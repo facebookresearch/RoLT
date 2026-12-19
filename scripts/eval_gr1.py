@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """RoboCasa GR-1 tabletop evaluation, StarVLA protocol: 24 tasks x 50 episodes, 720-step episodes, 12 of the 16 plan
 steps executed per request, fixed scene sets.
 

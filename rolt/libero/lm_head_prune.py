@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """vLLM patch: compute logits only for the plan's allowed tokens.
 
 Every decoding step is restricted to ~20 tokens, yet vLLM multiplies each hidden state by the full 248k x 2560 embedding.

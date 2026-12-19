@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Build the RoboTwin 2.0 training pack (joint space) from the StarVLA RoboTwin LeRobot release.
 
     python scripts/prepare_robotwin.py --src data/robotwin --out data/robotwin_pack

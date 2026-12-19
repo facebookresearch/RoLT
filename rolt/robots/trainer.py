@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Training arguments, FSDP2 hybrid sharding and the SFT trainer for the robot benchmarks."""
 
 from __future__ import annotations

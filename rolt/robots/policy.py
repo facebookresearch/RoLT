@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Closed-loop RoLT policies for RoboTwin 2.0 and GR-1: model inputs, plan execution, plan-ahead and forced start.
 
 Both talk to scripts/serve_robots.py over its Unix socket. Plan-ahead K (K > 0): the next plan is requested K control

@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """vLLM plan server for LIBERO evaluation: an in-process vLLM engine behind a Unix socket.
 
 Runs in the serving environment (vLLM); ``scripts/eval_libero.py`` starts it and talks to it from the simulator

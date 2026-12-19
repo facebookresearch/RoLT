@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Muon for the transformer's 2-D weight matrices, AdamW for everything else.
 
 Moonlight variant (Liu et al. 2025): Nesterov momentum, the update orthogonalised by a quintic Newton-Schulz iteration,

@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """RoboTwin 2.0 closed-loop evaluation (official protocol: 50 tasks x {demo_clean, demo_randomized} x 100 episodes).
 
 Needs a RoboTwin 2.0 install (``--robotwin_root`` or ``$ROBOTWIN_ROOT``, with assets) and a running plan server

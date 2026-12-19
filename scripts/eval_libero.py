@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+#
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
 """Evaluate a RoLT checkpoint on LIBERO: 4 suites x 10 tasks x 50 fixed initial states, batch 1.

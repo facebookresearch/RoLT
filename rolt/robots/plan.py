@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """RoLT plan text for joint-space robots: keyframe encoder, parser, decoders and the generation grammar.
 
 A plan is the initial gripper / hand-level words, then keyframes ``dt | block | block ...`` separated by ``; ``, one block

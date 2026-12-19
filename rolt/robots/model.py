@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Qwen3.5-4B loading, padding-free (packed) forward passes and the plan-only loss."""
 
 from __future__ import annotations

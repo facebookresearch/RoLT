@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Training samples for RoboTwin / GR-1: images of the current frame (plus history) from the raw LeRobot videos, and the
 plan of the next ``horizon`` control steps written from a pack built by ``scripts/prepare_{robotwin,gr1}.py``.
 

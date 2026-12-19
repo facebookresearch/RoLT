@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+#
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
 """LIBERO closed-loop rollouts driven by plans from the vLLM server.

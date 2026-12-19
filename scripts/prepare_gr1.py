@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Build the GR-1 training pack from the GR-1 tabletop LeRobot datasets (GR00T simulation release, as used by StarVLA).
 
     python scripts/prepare_gr1.py --src data/gr1 --out data/gr1_pack [--joints_out data/gr1_joints_pack]

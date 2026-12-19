@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Unix-socket link between the LIBERO evaluator (simulator env) and the vLLM server (serving env); stdlib only.
 
 Wire format: 8-byte big-endian header length, a UTF-8 JSON header (with ``blob_sizes``), then raw byte blobs.

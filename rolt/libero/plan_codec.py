@@ -1,3 +1,9 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
 """Plan text for LIBERO: adaptive keyframes of the commanded end-effector path, in physical units.
 
 A plan made at frame t covers the next `horizon` control steps, relative to the commanded pose at t:
