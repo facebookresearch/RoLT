@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="240" viewBox="0 0 880 240" role="img" aria-label="Outperforms VLAs with the same backbone. Max control rate (15–20 Hz) on 3 benchmarks / robots. Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="240" viewBox="0 0 880 240" role="img" aria-label="Outperforms VLAs with more training budgets. Max control rate (15–20 Hz) on 3 benchmarks / robots. Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
 <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <circle cx="168" cy="24" r="4" fill="#3987e5"/>
-<text x="184" y="31" font-size="20" font-weight="600" fill="#f0f6fc">Outperforms VLAs with the same backbone</text>
+<text x="184" y="31" font-size="20" font-weight="600" fill="#f0f6fc">Outperforms VLAs with more training budgets</text>
 <circle cx="168" cy="58" r="4" fill="#3987e5"/>
 <text x="184" y="65" font-size="20" font-weight="600" fill="#f0f6fc">Max control rate (15–20 Hz) on 3 benchmarks / robots</text>
 <g transform="translate(0 84)">
