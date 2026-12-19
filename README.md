@@ -5,7 +5,7 @@
 <p>
 <a href="#"><img src="https://img.shields.io/badge/Paper-arXiv-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"></a>
 <a href="#"><img src="https://img.shields.io/badge/%F0%9F%A4%97_Models-Coming_soon-ffcc4d?style=for-the-badge" alt="Models: coming soon"></a>
-<a href="#license"><img src="https://img.shields.io/badge/License-TBD-6e7781?style=for-the-badge" alt="License"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-CC_BY--NC_4.0-6e7781?style=for-the-badge" alt="License: CC BY-NC 4.0"></a>
 </p>
 
 <p>
@@ -53,9 +53,9 @@ bash scripts/eval.sh  gr1
 
 ## License
 
-To be determined by the open-source release review. Parts of the code derive from
-[VLA-0](https://github.com/NVlabs/vla0) and [vla0-trl](https://github.com/MilkClouds/vla0-trl) (CC BY-NC 4.0);
-see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+RoLT is CC BY-NC 4.0 licensed, as found in the [LICENSE](LICENSE) file. Parts of the code derive from
+[VLA-0](https://github.com/NVlabs/vla0) and [vla0-trl](https://github.com/MilkClouds/vla0-trl), also CC BY-NC 4.0;
+see [NOTICE](NOTICE).
 
 ## Citation
 
