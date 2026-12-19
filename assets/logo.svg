@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="RoLT logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3987e5"/>
+      <stop offset="1" stop-color="#6250d6"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="4" y="4" width="120" height="120" rx="28"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <g clip-path="url(#tile)" opacity="0.35" fill="#ffffff" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="88" y="110" width="34" height="14" rx="4" stroke="none"/>
+    <polyline points="104,106 108,52 72,30" fill="none" stroke-width="10"/>
+    <circle cx="104" cy="106" r="11" stroke="none"/>
+    <circle cx="108" cy="52" r="8" stroke="none"/>
+    <circle cx="72" cy="30" r="6" stroke="none"/>
+    <path d="M72 30 V38 M61 38 H83 M62 38 V45 L66 50 M82 38 V45 L78 50" fill="none" stroke-width="6"/>
+  </g>
+  <polyline points="16,78 32,52 50,64 72,56" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#ffffff">
+    <circle cx="16" cy="78" r="6"/>
+    <circle cx="32" cy="52" r="6"/>
+    <circle cx="50" cy="64" r="6"/>
+    <circle cx="72" cy="56" r="6"/>
+  </g>
+  <g fill="#ffffff">
+    <rect x="16" y="96" width="18" height="8" rx="4" fill-opacity="0.9"/>
+    <rect x="40" y="96" width="12" height="8" rx="4" fill-opacity="0.9"/>
+    <rect x="58" y="96" width="20" height="8" rx="4" fill-opacity="0.9"/>
+    <rect x="84" y="90" width="5" height="20" rx="2.5">
+      <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;0.5;0.5;1" dur="1.1s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+</svg>

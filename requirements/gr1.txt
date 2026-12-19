@@ -1,0 +1,14 @@
+# GR-1 simulator (Python 3.10); robosuite and robocasa-gr1-tabletop-tasks come from git (scripts/setup.sh)
+mujoco==3.2.6
+gymnasium==1.3.0
+numpy==1.26.4
+torch
+pillow
+# StarVLA's GR-1 client imports
+tyro
+av
+opencv-python-headless
+matplotlib
+pydantic
+websockets
+msgpack
