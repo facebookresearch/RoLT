@@ -1,0 +1,10 @@
+name: Question
+description: A question about the method, the paper or the results.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true

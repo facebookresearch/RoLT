@@ -1,0 +1,56 @@
+name: Bug report
+description: Something fails in installation, data preparation, training or evaluation.
+labels: [bug]
+body:
+  - type: dropdown
+    id: benchmark
+    attributes:
+      label: Benchmark
+      options:
+        - LIBERO
+        - RoboTwin 2.0
+        - RoboCasa GR-1
+        - Not benchmark-specific
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Stage
+      options:
+        - Installation
+        - Data preparation
+        - Training
+        - Evaluation / plan server
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What happened
+      description: The error and the relevant log lines (for evaluation, also the server log).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: GPU and count, CUDA / driver version, Python, torch and vLLM versions.
+      placeholder: |
+        8x H100 80GB, CUDA 12.8, driver 570
+        Python 3.10 (training) / 3.12 (serving), torch 2.6.0, vllm 0.23.0
+    validations:
+      required: true
