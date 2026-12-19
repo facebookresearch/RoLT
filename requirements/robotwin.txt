@@ -1,4 +1,4 @@
 # RoboTwin 2.0 simulator (Python 3.10, x86), on top of RoboTwin's own install (scripts/setup.sh)
-torch==2.6.0
+torch==2.13.0
 numpy
 pillow
