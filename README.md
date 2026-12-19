@@ -14,11 +14,11 @@
 <a href="#citation">Citation</a>
 </p>
 
-<h3>Key message: Don't work on VLAs, just use VLMs!</h3>
+<h3>Key message: Standard VLMs are surprisingly good (system-1) robot learners</h3>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/needs-dark.svg">
-  <img src="assets/needs.svg" width="880" alt="Robot learning only needs standard VLMs, sparse actions written as text, more than 1 frame, and planning while executing. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
+  <img src="assets/needs.svg" width="880" alt="Robot learning only needs standard VLMs, sparse actions written as text, more than 1 frame, and planning while executing. We don't need VLAs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
 </picture>
 
 </div>
