@@ -18,7 +18,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/needs-dark.svg">
-  <img src="assets/needs.svg" width="880" alt="Robot learning only needs standard VLMs, sparse actions written as text, and 2 history images. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
+  <img src="assets/needs.svg" width="880" alt="Robot learning only needs standard VLMs, sparse actions written as text, more than 1 frame, and planning while executing. It does not need most VLA designs: action heads or experts, special action tokens, action normalization, complex losses, heavy data augmentation, or separate VLA pre-training.">
 </picture>
 
 </div>
