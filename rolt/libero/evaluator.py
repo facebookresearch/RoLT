@@ -6,13 +6,7 @@
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
-"""LIBERO closed-loop rollouts driven by plans from the vLLM server.
-
-Each plan covers the next 8 control steps and is decoded against the commanded setpoint, then executed as native delta
-OSC commands. A new plan is requested every 8 steps. With plan-ahead K > 0 the next plan is requested K steps before the
-current one ends, from the observation at that moment, while the robot keeps executing; with a forced start those K
-committed commands are written as the beginning of the new plan's text and the model continues it.
-"""
+"""LIBERO closed-loop rollouts driven by plans from the vLLM server."""
 
 from __future__ import annotations
 
@@ -25,9 +19,8 @@ from scipy.spatial.transform import Rotation
 from . import plan_codec
 
 SUITES = ("libero_spatial", "libero_object", "libero_goal", "libero_10")
-# Step budgets per suite (longest training demo plus headroom).
 MAX_STEPS = {"libero_spatial": 220, "libero_object": 280, "libero_goal": 300, "libero_10": 520}
-# Resolution the training demos were rendered at; the model sees images at exactly this size.
+# Must match the resolution the training demos were rendered at.
 RESOLUTION = 256
 CAMERAS = ("agentview_image", "robot0_eye_in_hand_image")
 FRAME_SKIP = 10  # steps the simulator settles before the first plan
@@ -37,8 +30,7 @@ CONTROL_HZ = 20.0
 
 
 def _ensure_libero_config() -> None:
-    """LIBERO reads absolute paths from $LIBERO_CONFIG_PATH/config.yaml; (re)write it from the installed package when
-    it is missing or stale. Must run before ``libero`` is imported."""
+    """(Re)write $LIBERO_CONFIG_PATH/config.yaml if missing or stale; must run before ``libero`` is imported."""
     import yaml
 
     config_dir = os.environ.setdefault("LIBERO_CONFIG_PATH", "/tmp/libero_config")
@@ -63,7 +55,7 @@ def suite_tasks(suite: str) -> list[str]:
 
 
 def make_env(suite: str, task_name: str):
-    """(env, init_states, instruction). The env seed affects object placement even with a fixed initial state."""
+    """(env, init_states, instruction); the env seed affects object placement even with a fixed initial state."""
     _ensure_libero_config()
     from libero.libero import benchmark, get_libero_path
     from libero.libero.envs import OffScreenRenderEnv
@@ -103,11 +95,8 @@ def obs_images(observations) -> list[Image.Image]:
 
 
 class Episode:
-    """One rollout. ``client`` is an ipc.PlanClient; ``stats`` the checkpoint's dataset_stats.json. ``realtime``: the
-    robot does not wait for the simulator-paused generation; each plan is scheduled against its streamed generation times
-    (plan_codec.hold_schedule) and the robot holds its setpoint whenever the step it needs has not been generated yet.
-    Hold steps do not count toward ``max_steps``; ``motion_steps`` / ``hold_steps`` give the control rate. Holds before
-    the episode's first motion step (waiting for its first plan, which plan-ahead cannot hide) are ``startup_hold_steps``."""
+    """One rollout. ``realtime``: the robot holds its setpoint while the step it needs is not generated yet; hold steps
+    do not count toward ``max_steps``."""
 
     def __init__(self, env, client, stats: dict, instruction: str, plan_ahead: int, forced_start: bool,
                  realtime: bool = False) -> None:  # fmt: skip
@@ -158,7 +147,7 @@ class Episode:
                     self.hold_steps += 1
                 else:
                     self.startup_hold_steps += 1
-                # waiting does not use up the episode: undo robosuite's own horizon count for this step
+                # holds do not use up the episode: undo robosuite's horizon count
                 self.env.env.timestep -= 1
                 self.env.env.done = False
                 if done:
@@ -175,7 +164,7 @@ class Episode:
         return False
 
     def _hold_now(self) -> bool:
-        """Real-time: the plan step due next has not been generated yet, so the robot holds its setpoint this step."""
+        """Real-time: hold this step if the next plan step has not been generated yet."""
         if self.plan is None or self.k >= len(self.plan) or self.holds.get(self.k, 0) <= 0:
             return False
         self.holds[self.k] -= 1
@@ -207,7 +196,7 @@ class Episode:
         text = self.client.plan(images, self.instruction, prefix)
         if self.set_p is None:
             self.set_p, self.set_r = controller_eef_pose(self.env)
-        # Anchor on the commanded setpoint, not the measured pose: the commands lead the achieved pose.
+        # Anchor on the commanded setpoint, not the measured pose.
         plan = plan_codec.decode(text, self.set_p, self.set_r, self.grip)
         holds = {}
         if self.realtime:

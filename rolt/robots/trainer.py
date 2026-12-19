@@ -41,9 +41,6 @@ class RobotsArguments:
     fsdp_shard_size: int = field(default=0, metadata={"help": "GPUs per FSDP2 shard group (0: GPUs per node)"})
 
 
-# ---------------------------------------------------------------------- FSDP2 (shard within a node, replicate across)
-
-
 def is_fsdp2(model: nn.Module) -> bool:
     from torch.distributed.fsdp import FSDPModule
 
@@ -51,8 +48,7 @@ def is_fsdp2(model: nn.Module) -> bool:
 
 
 def apply_hsdp(model: nn.Module, device: torch.device, shard_size: int = 0) -> None:
-    """Shard ``model`` in place on a (replicate, shard) mesh: every vision block and decoder layer is a unit, the root
-    keeps the tied embedding / LM head together. bf16 parameters, all-gathers and reduce-scatters."""
+    """Shards ``model`` in place on a (replicate, shard) mesh, one unit per vision block / decoder layer."""
     from torch.distributed.device_mesh import init_device_mesh
     from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
 
@@ -113,12 +109,8 @@ def load_full_state_dict(model: nn.Module, ckpt_dir: str) -> None:
     set_model_state_dict(model, state, options=StateDictOptions(full_state_dict=True, broadcast_from_rank0=True, strict=True))
 
 
-# ---------------------------------------------------------------------- trainer
-
-
 class RoltTrainer(SFTTrainer):
-    """SFTTrainer with the plan-only loss and an FSDP2 model built before the trainer (accelerate 1.5 has no FSDP2):
-    no DDP wrap or device move, full-weight HF checkpoints gathered to rank 0, sharded optimizer state via DCP."""
+    """SFTTrainer with the plan-only loss for a model sharded with FSDP2 before the trainer is built."""
 
     def compute_loss(self, model, inputs, *args, **kwargs):
         if not model.training:
@@ -187,15 +179,14 @@ class RoltTrainer(SFTTrainer):
         load_full_state_dict(self.model, resume_from_checkpoint)
 
     def _save_checkpoint(self, model, trial, **kwargs):
-        # NCCL buffers live outside the caching allocator; at full-GPU batch sizes the DCP save needs the cache released
+        # NCCL buffers live outside the caching allocator: free the cache before the DCP save
         gc.collect()
         torch.cuda.empty_cache()
         return super()._save_checkpoint(model, trial, **kwargs)
 
 
 class PruneOptimizerStateCallback(TrainerCallback):
-    """Optimizer / scheduler state (~10 GB per checkpoint) only in the newest ``keep`` checkpoints; older ones keep their
-    weights."""
+    """Keeps optimizer / scheduler state only in the newest ``keep`` checkpoints."""
 
     def __init__(self, keep: int = 2) -> None:
         self.keep = keep

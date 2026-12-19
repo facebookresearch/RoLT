@@ -4,13 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Training samples for RoboTwin / GR-1: images of the current frame (plus history) from the raw LeRobot videos, and the
-plan of the next ``horizon`` control steps written from a pack built by ``scripts/prepare_{robotwin,gr1}.py``.
-
-Pack layout: ``meta.json`` (datasets, cameras, fps, spec, tasks), ``episodes.npz`` (offset, length, ds_id, ep_index,
-task_id per episode) and one float32 ``<part>_<field>.npy`` (all episodes concatenated) per plan signal, plus
-``state_<part>.npy`` (measured joints) for GR-1.
-"""
+"""Training samples: LeRobot video frames and plan text from a pack built by ``scripts/prepare_{robotwin,gr1}.py``."""
 
 from __future__ import annotations
 
@@ -95,12 +89,7 @@ class _TimeLimit:
 
 
 class RoltDataset(torch.utils.data.Dataset):
-    """Map-style dataset; index ``i`` maps deterministically to a frame, so any sampler reproduces the draws.
-
-    ``sampling``: ``frames`` (uniform over frames) or ``per_dataset`` (a source dataset uniformly, then an episode, then
-    a frame). ``sampler``: ``legacy`` draws each index independently, seeded by (0, i), with replacement; ``stratified``
-    gives each source a block of indices and walks a fixed permutation of its frames.
-    """
+    """Index ``i`` maps deterministically to a frame. sampling: frames | per_dataset; sampler: legacy | stratified."""
 
     def __init__(
         self,
@@ -156,8 +145,6 @@ class RoltDataset(torch.utils.data.Dataset):
     def __len__(self) -> int:
         return self.total
 
-    # ------------------------------------------------------------------ index -> (episode, step)
-
     def _locate(self, idx: int) -> tuple[int, int]:
         e = int(np.searchsorted(self.cum, idx, side="right") - 1)
         return e, int(idx - self.cum[e])
@@ -174,7 +161,7 @@ class RoltDataset(torch.utils.data.Dataset):
         self.src_quota = c
         self.src_off = np.concatenate([[0], np.cumsum(c)])
         self._perms: dict[int, np.ndarray] = {}
-        # the pass (epoch) number, shared with DataLoader workers
+        # epoch number, shared with DataLoader workers
         self._pass = torch.zeros(1, dtype=torch.int64).share_memory_()
 
     def set_pass(self, p: int) -> None:
@@ -214,13 +201,11 @@ class RoltDataset(torch.utils.data.Dataset):
             try:
                 with _TimeLimit():
                     return self.item(e, t)
-            except Exception as ex:  # noqa: BLE001 - a corrupt or hanging video must not kill a multi-day run
+            except Exception as ex:  # noqa: BLE001
                 logger.warning("skipping episode %d step %d (%s: %s)", e, t, type(ex).__name__, ex)
-                # deterministic replacement, so every rank / restart draws the same substitute
+                # deterministic, so every rank draws the same substitute
                 e, t = self._pick(idx + (attempt + 1) * 1_000_003_141)
         raise RuntimeError(f"8 consecutive unreadable samples starting at index {idx}")
-
-    # ------------------------------------------------------------------ targets
 
     def chunk_parts(self, e: int, t: int) -> dict[str, np.ndarray]:
         """Signals of frames t .. t + horizon (fewer at the episode end); frame 0 is the plan's anchor."""
@@ -239,16 +224,13 @@ class RoltDataset(torch.utils.data.Dataset):
         return plan.encode(self.chunk_parts(e, t), self.emb.spec, self.emb.tau)
 
     def forced_start_text(self, e: int, t: int, k: int) -> tuple[Optional[str], Optional[str]]:
-        """(forced start, target): the target has a keyframe forced at step k, so it begins with the stand-alone plan of
-        steps 0..k plus '; ' (what the plan-ahead policy sends). (None, None) if the chunk is too short."""
+        """(forced start, target) with a keyframe forced at step k; (None, None) if the chunk is too short."""
         parts = self.chunk_parts(e, t)
         if k >= len(next(iter(parts.values()))) - 1:
             return None, None
         target = plan.encode(parts, self.emb.spec, self.emb.tau, forced=(k,))
         prefix = plan.encode({n: v[: k + 1] for n, v in parts.items()}, self.emb.spec, self.emb.tau) + "; "
         return (prefix, target) if target.startswith(prefix) else (None, None)
-
-    # ------------------------------------------------------------------ images
 
     def _video_path(self, e: int, cam: str) -> str:
         ds = self.meta["datasets"][int(self.ep_ds[e])]
@@ -272,8 +254,6 @@ class RoltDataset(torch.utils.data.Dataset):
             frames = [np.asarray(Image.fromarray(f).resize((w, h))) for f in frames]
         return [Image.fromarray(f) for f in resize_frames(frames, emb.img_size)]
 
-    # ------------------------------------------------------------------ samples
-
     def item(self, e: int, t: int) -> dict:
         images = self.images(e, t)
         instruction = self.meta["tasks"][int(self.ep_task[e])]
@@ -295,7 +275,7 @@ class RoltDataset(torch.utils.data.Dataset):
 
 
 class PassCallback(TrainerCallback):
-    """Tell a stratified dataset which pass (epoch) starts, so later passes walk on to new frames."""
+    """Tells a stratified dataset the current epoch."""
 
     def on_epoch_begin(self, args, state, control, train_dataloader=None, **kwargs):
         ds = getattr(train_dataloader, "dataset", None)

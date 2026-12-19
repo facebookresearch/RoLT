@@ -4,14 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Closed-loop RoLT policies for RoboTwin 2.0 and GR-1: model inputs, plan execution, plan-ahead and forced start.
-
-Both talk to scripts/serve_robots.py over its Unix socket. Plan-ahead K (K > 0): the next plan is requested K control
-steps before the current one ends, from the observation at that moment, and executed from its index K (the simulator
-pauses during generation, so this measures the accuracy effect of real-time execution). With forced start, the K steps
-still being executed are written as the start of the new plan, encoded exactly like the training targets, and the model
-continues from there.
-"""
+"""Closed-loop RoLT policies for RoboTwin 2.0 and GR-1 (clients of scripts/serve_robots.py)."""
 
 from __future__ import annotations
 
@@ -41,8 +34,7 @@ class PlanClient:
         self.last_finish = ""
 
     def __call__(self, images: list[Image.Image], instruction: str, prefix: str = "") -> tuple[str, int, float]:
-        """-> (plan text including the forced start, generated tokens, seconds); the streaming marks of the generated
-        text ([[seconds, characters], ...]) are left in ``last_marks``."""
+        """-> (plan text including the forced start, generated tokens, seconds); stream marks go to ``last_marks``."""
         rgb = [im.convert("RGB") for im in images]
         msg = {"image_bytes": [im.tobytes() for im in rgb], "shapes": [[im.height, im.width] for im in rgb],
                "instruction": instruction}  # fmt: skip
@@ -53,14 +45,12 @@ class PlanClient:
         return prefix + text, ntok, dt
 
     def prefetch(self, images: list[Image.Image]) -> None:
-        """Have the server encode future history frames now (they are then in its encoder cache)."""
+        """Has the server encode future history frames into its encoder cache."""
         rgb = [im.convert("RGB") for im in images]
         self.conn.send({"op": "prefetch", "image_bytes": [im.tobytes() for im in rgb],
                         "shapes": [[im.height, im.width] for im in rgb]})  # fmt: skip
         self.conn.recv()
 
-
-# ---------------------------------------------------------------------------------------------------- RoboTwin 2.0
 
 ROBOTWIN_CAMERAS = ("head_camera", "left_camera", "right_camera")
 ROBOTWIN_VIDEO_HW = (480, 640)  # training video resolution
@@ -97,8 +87,7 @@ def robotwin_state(task_env) -> tuple[dict, dict]:
 
 
 def execute_joint_rows(task_env, rows: np.ndarray, q_now: dict, on_step=None, holds=None) -> None:
-    """``holds[k]``: row k is a real-time hold (the robot waiting for its plan); it does not count toward the task's
-    step limit."""
+    """``holds[k]``: row k is a real-time hold and does not count toward the step limit."""
     for k in range(len(rows)):
         act = []
         for s, o in (("L", 0), ("R", 7)):
@@ -114,9 +103,7 @@ def execute_joint_rows(task_env, rows: np.ndarray, q_now: dict, on_step=None, ho
 
 
 class RoboTwinPolicy:
-    """One plan per call of RoboTwin's eval(): 50 steps executed whole (K = 0), or plan-ahead K. ``realtime``: the robot
-    does not wait for a simulator-paused generation; each plan is scheduled against its streamed generation times
-    (plan.hold_schedule) and the robot holds its last command whenever the step it needs is not generated yet."""
+    """One plan per call of RoboTwin's eval(); ``realtime`` holds the last command until each step has streamed."""
 
     def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, log_path: str = "",
                  realtime: bool = False, prefetch: bool = False):  # fmt: skip
@@ -149,8 +136,7 @@ class RoboTwinPolicy:
         return resize(frames, self.emb.img_size)
 
     def _request(self, task_env, obs, prefix: str = "", first_step: int = 0) -> tuple[np.ndarray, dict, dict]:
-        """-> (rows, measured joints, real-time holds {plan index: steps}); the robot runs ``first_step`` committed steps
-        while this plan is generated."""
+        """-> (rows, measured joints, holds {plan index: steps}); ``first_step`` steps run during generation."""
         q_now, grip_now = robotwin_state(task_env)
         text, ntok, dt = self.gen(self._images(obs), str(task_env.get_instruction()), prefix)
         self.ep["chunks"] += 1
@@ -167,7 +153,7 @@ class RoboTwinPolicy:
             sched = plan.hold_schedule(text, len(prefix), self.gen.last_marks, first_step, self.emb.horizon,
                                        1.0 / self.emb.fps)  # fmt: skip
             holds = {first_step + i: h for i, h in enumerate(sched) if h}
-            if first_step == 0:  # waiting before the first step: hold the current joints and grippers
+            if first_step == 0:  # hold the current joints and grippers
                 holds["row0"] = np.concatenate([np.zeros(6), [grip_now["L"]], np.zeros(6), [grip_now["R"]]])
         return rows, q_now, holds
 
@@ -183,7 +169,7 @@ class RoboTwinPolicy:
             mask.append(False)
         if seq:
             execute_joint_rows(task_env, np.stack(seq), q, on_step, mask)
-        for m in mask:  # holds before the episode's first motion step wait for its first plan: startup
+        for m in mask:  # holds before the episode's first motion step count as startup
             if not m:
                 self.ep["motion"] += 1
             elif self.ep["motion"]:
@@ -198,7 +184,7 @@ class RoboTwinPolicy:
         def on_step(k: int, n: int) -> None:  # the history frame, history_stride steps before the next request
             if self.emb.history > 1 and k == n - self.emb.history_stride:
                 self.past_obs = (self.past_obs + [task_env.get_obs()])[-(self.emb.history - 1) :]
-                if self.prefetch:  # encode this history frame while the robot moves on
+                if self.prefetch:
                     self.gen.prefetch(self._frames(self.past_obs[-1]))
 
         return on_step
@@ -226,7 +212,7 @@ class RoboTwinPolicy:
         if self._done(task_env):
             return
         q_meas, grip_now = robotwin_state(task_env)
-        # the new plan is anchored at the commanded joints (the training labels' anchor)
+        # anchor the new plan at the commanded joints, as in training
         q_req = q_meas
         if len(head):
             q_req = {s: q_anchor[s] + np.deg2rad(head[-1, o : o + 6]) for s, o in (("L", 0), ("R", 7))}
@@ -247,8 +233,6 @@ class RoboTwinPolicy:
             fh.write(json.dumps(rec) + "\n")
 
 
-# ---------------------------------------------------------------------------------------------------- GR-1
-
 # StarVLA's GR-1 29-D action / state layout
 GR1_PARTS = (("L", 7), ("R", 7), ("LH", 6), ("RH", 6), ("W", 3))
 GR1_HANDS = ("LH", "RH")
@@ -266,7 +250,7 @@ GR1_LEVEL_VECS = np.stack([GR1_HAND_OPEN, GR1_HAND_CLOSED, np.zeros(6)])
 
 
 def gr1_state(state, idx: int = -1) -> dict[str, np.ndarray]:
-    """StarVLA's GR-1 client sends [sin(q), cos(q)] per part; every value lies in (-pi, pi], so atan2 recovers it."""
+    """The client sends [sin(q), cos(q)] per part; atan2 recovers q in (-pi, pi]."""
     s = np.asarray(state, np.float64).reshape(-1, 2 * sum(d for _, d in GR1_PARTS))[idx]
     out, i = {}, 0
     for name, d in GR1_PARTS:
@@ -284,8 +268,7 @@ def split_gr1(row: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def gr1_rows(text: str, q: dict, hold: np.ndarray | None = None) -> tuple[np.ndarray, int]:
-    """Plan -> (16, 29) absolute targets on the longest decodable prefix (joints from the measured q, hand words ->
-    level vectors), the last step held; nothing decodable: ``hold``, else q with idle hands. -> (rows, decoded steps)."""
+    """Plan -> ((16, 29) absolute targets, decoded steps); falls back to ``hold``, else q with idle hands."""
     spec, H = GR1.spec, GR1.horizon
     anchors = {p["name"]: ({"joints": np.asarray(q[p["name"]], np.float64)} if "joints" in p["types"] else {"level": 2})
                for p in spec}  # fmt: skip
@@ -311,8 +294,7 @@ def gr1_level(vec: np.ndarray) -> int:
 
 
 def gr1_forced_start(prev: np.ndarray, q0: dict, K: int, n_exec: int) -> str:
-    """Frame 0 = the measured joints at the request and the hand level then, frames 1..K = the K commands of the
-    current chunk executed since the request."""
+    """Frame 0: measured joints and hand level at the request; frames 1..K: the K commands executed since."""
     n = min(n_exec, len(prev))
     cmd = prev[n - K : n]
     before = split_gr1(prev[n - K - 1]) if n - K - 1 >= 0 else None
@@ -329,9 +311,7 @@ def gr1_forced_start(prev: np.ndarray, q0: dict, K: int, n_exec: int) -> str:
 
 
 class GR1Policy:
-    """StarVLA-protocol GR-1 policy: one (16, 29) chunk per request, of which the client executes ``n_exec``.
-    ``realtime``: real-time hold steps (repeating the previous command, plan.hold_schedule) are placed inside the chunk
-    where the plan step due has not been generated yet; ``chunk_holds`` is how many of the executed rows are holds."""
+    """StarVLA-protocol GR-1 policy: one (16, 29) chunk per request; the client executes ``n_exec`` (+ holds)."""
 
     def __init__(self, socket: str, plan_ahead: int = 0, forced_start: bool = False, n_exec: int = 12,
                  plan_log: str = "", realtime: bool = False, prefetch: bool = False):  # fmt: skip
@@ -363,7 +343,7 @@ class GR1Policy:
         if K and self.forced_start and session in self.prev_rows:
             prefix = gr1_forced_start(self.prev_rows[session], gr1_state(state, 0), K, self.n_exec)
         ims = self.images(frames)
-        if self.prefetch:  # the history frame exists K + 4 steps before this request: its encoding is not on the clock
+        if self.prefetch:
             self.gen.prefetch(ims[:-1])
         text, ntok, dt = self.gen(ims, instruction, prefix)
         last = self.sessions.get(session)
@@ -375,7 +355,7 @@ class GR1Policy:
             self.prev_rows[session] = rows
         self.sessions[session] = split_gr1(rows[min(self.n_exec, GR1.horizon) - 1])
         self.chunk_holds = 0
-        startup = session not in self.started  # first plan of the episode: its wait cannot be hidden
+        startup = session not in self.started  # first plan of the episode
         self.started.add(session)
         if self.realtime:
             rows = self._with_holds(text, len(prefix), rows, before_k)
@@ -389,8 +369,7 @@ class GR1Policy:
         return rows
 
     def _with_holds(self, text: str, prefix_len: int, rows: np.ndarray, before: np.ndarray) -> np.ndarray:
-        """rows[j] is plan step K + j. -> the n_exec plan rows with the scheduled holds inserted (each repeats the
-        previous command), so the client executes n_exec + chunk_holds rows."""
+        """rows[j] is plan step K + j -> the n_exec rows with holds inserted (each repeating the previous command)."""
         K = self.plan_ahead
         sched = plan.hold_schedule(text, prefix_len, self.gen.last_marks, K, K + self.n_exec, 1.0 / GR1.fps)
         out, prev = [], before

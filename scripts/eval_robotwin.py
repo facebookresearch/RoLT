@@ -4,18 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""RoboTwin 2.0 closed-loop evaluation (official protocol: 50 tasks x {demo_clean, demo_randomized} x 100 episodes).
-
-Needs a RoboTwin 2.0 install (``--robotwin_root`` or ``$ROBOTWIN_ROOT``, with assets) and a running plan server
-(scripts/serve_robots.py, ``--socket``). Each (config, task) job runs RoboTwin's own ``script/eval_policy.py`` loop
-(expert-checked test seeds from 100000) in a subprocess, ``--concurrency`` jobs at a time. Finished episodes are
-recorded in ``<out>/episodes/<config>__<task>.jsonl``, so a relaunch resumes exactly; a job whose episode makes no
-progress for ``--episode_timeout`` seconds is restarted from the seed after its last finished episode.
+"""RoboTwin 2.0 closed-loop evaluation (50 tasks x {demo_clean, demo_randomized} x 100 episodes); relaunching resumes.
 
   python scripts/eval_robotwin.py --socket /tmp/rolt.sock --out_dir outputs/robotwin_eval [--plan_ahead 3 --forced_start]
-
-``--realtime`` (with ``serve_robots.py --realtime``): the robot runs during generation and holds whenever the plan step it
-needs has not been generated yet; summary.json then reports the control rate.
 """
 
 from __future__ import annotations
@@ -129,7 +120,7 @@ def main() -> int:
     ap.add_argument("--robotwin_root", default=os.environ.get("ROBOTWIN_ROOT", ""))
     ap.add_argument("--socket", required=True, help="Unix socket of scripts/serve_robots.py")
     ap.add_argument("--out_dir", default="outputs/robotwin_eval")
-    ap.add_argument("--plan_ahead", type=int, default=0, help="K: request the next plan K steps early (K=3 model: 3)")
+    ap.add_argument("--plan_ahead", type=int, default=0, help="K: request the next plan K steps early")
     ap.add_argument("--forced_start", action="store_true", help="write the K steps still running as the plan start")
     ap.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
     ap.add_argument("--prefetch_history", action="store_true", help="have the server encode the history frame early")

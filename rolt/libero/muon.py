@@ -4,15 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Muon for the transformer's 2-D weight matrices, AdamW for everything else.
+"""Muon (Moonlight variant, Liu et al. 2025) for 2-D weight matrices; AdamW for embeddings, LM head and the rest.
 
-Moonlight variant (Liu et al. 2025): Nesterov momentum, the update orthogonalised by a quintic Newton-Schulz iteration,
-then rescaled by ``0.2 * sqrt(max(rows, cols))`` so its RMS matches a typical AdamW update and the AdamW learning rate
-and weight decay carry over. Embeddings, the LM head and non-2-D parameters stay on AdamW.
-
-Under DDP every rank holds the same all-reduced gradient. Each rank orthogonalises only the matrices it owns (balanced
-by size, within buckets) and the updates are shared with one ``all_gather`` per bucket; the result equals the
-replicated computation. Momentum buffers live only on the owning rank.
+Under DDP each rank orthogonalises only the matrices it owns and the updates are shared with ``all_gather``.
 """
 
 from __future__ import annotations
@@ -90,8 +84,7 @@ class Muon(torch.optim.Optimizer):
         return o.mul_(0.2 * math.sqrt(max(p.size(0), p.size(1))))
 
     def _make_plan(self, params: list[nn.Parameter], world: int) -> list:
-        """Buckets of consecutive params; inside each, params go to the least-loaded rank (largest first). Every rank
-        builds the same plan from the same parameter order."""
+        """Buckets of consecutive params, each owned by the least-loaded rank (largest first); same on all ranks."""
         buckets, cur, cur_n = [], [], 0
         for i, p in enumerate(params):
             if cur and cur_n + p.numel() > world * self.bucket_numel:

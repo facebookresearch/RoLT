@@ -7,18 +7,13 @@
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
-"""Evaluate a RoLT checkpoint on LIBERO: 4 suites x 10 tasks x 50 fixed initial states, batch 1.
-
-Runs in the simulator environment and starts ``scripts/serve_libero.py`` with the serving environment's python.
+"""Evaluate a RoLT checkpoint on LIBERO (4 suites x 10 tasks x 50 initial states); starts ``scripts/serve_libero.py``.
 
     python scripts/eval_libero.py --model <ckpt> --server_python <serve-venv>/bin/python                # K=0
     python scripts/eval_libero.py --model <ckpt> --server_python ... --plan_ahead 2 --plan_ahead_prefix  # K=2
-    add --draft <dflash draft> for DFlash speculative decoding; --realtime to let the robot run during generation (it holds
-    whenever the plan step it needs has not been generated yet; summary.json then reports the control rate)
 
-Several GPUs: ``torchrun --nproc-per-node N scripts/eval_libero.py ...`` shards tasks over ranks (one server per GPU).
-Results: <log_dir>/<suite>/<task>/results.json and <log_dir>/summary.json (per-suite and overall success rates, and the
-per-request generation latency).
+Multi-GPU: ``torchrun --nproc-per-node N scripts/eval_libero.py ...`` shards tasks over ranks.
+Results: <log_dir>/summary.json.
 """
 
 from __future__ import annotations
@@ -81,7 +76,7 @@ def latency(timings: list[dict]) -> dict:
 
 
 def summarize(log_dir: str, suites: list[str]) -> dict:
-    """Per-suite success (mean of task rates, as VLA-0's parse_libero_results.py) and overall (mean of suites)."""
+    """Per-suite success (mean of task rates, as in VLA-0) and overall (mean of suites)."""
     out = {"suites": {}}
     for suite in suites:
         tasks = {}

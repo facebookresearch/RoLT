@@ -7,18 +7,6 @@
 """Build the GR-1 training pack from the GR-1 tabletop LeRobot datasets (GR00T simulation release, as used by StarVLA).
 
     python scripts/prepare_gr1.py --src data/gr1 --out data/gr1_pack [--joints_out data/gr1_joints_pack]
-
---src holds the 24 LeRobot datasets <src>/gr1_unified.<task>/{data,meta,videos}. Videos stay in --src.
-
-  --out         training pack (family gr1_abs): L / R_joints (N, 7), W_joints (N, 3) = commanded joints (action column,
-                rad); LH / RH_level (N,) = index of the nearest hand command level (open, close, idle);
-                state_<L|R|W|LH|RH>.npy = measured joints (observation.state, rad), frame-aligned with the commands
-  --joints_out  optional, not used for training (family gr1_joints): L / R / W_joints as above, LH / RH_joints (N, 6) =
-                deg2rad(10 x hand command units)
-
-Both have meta.json (family, datasets [{name, root (relative to --src), chunks_size}], cameras, fps, spec, tasks,
-frames, episodes; pack_gr1_abs adds state_parts, source_pack, levels, check) and episodes.npz (offset, length, ds_id,
-ep_index, task_id); all arrays float32, episodes concatenated in dataset then episode order.
 """
 
 import argparse
@@ -53,8 +41,7 @@ HAND_LEVELS = np.array([[-1.5, -1.5, -1.5, -1.5, -3.0, 3.0], [1.5, 1.5, 1.5, 1.5
 
 
 def read_episodes(root, columns, threads):
-    """[(episode_index, DataFrame)] of a LeRobot v2 dataset; parquet reads overlapped (network filesystems are
-    latency-bound)."""
+    """[(episode_index, DataFrame)] of a LeRobot v2 dataset, read in parallel."""
     paths = sorted(glob.glob(f"{root}/data/chunk-*/episode_*.parquet"))
     with ThreadPoolExecutor(threads) as pool:
         dfs = pool.map(lambda p: pd.read_parquet(p, columns=columns), paths)
@@ -67,13 +54,13 @@ def tasks_of(root):
 
 
 def column(df, key):
-    # float32 first: the reference packs were built from float32 column dumps of the float64 parquet values
+    # round to float32 before any float64 processing
     return np.stack(df[key].to_numpy()).astype(np.float32)
 
 
 def joints_signals(act):
     a = act.astype(np.float64)
-    hand = lambda x: np.deg2rad(10.0 * x)  # noqa: E731  plans write joints in degrees: 10 x hand command units
+    hand = lambda x: np.deg2rad(10.0 * x)  # noqa: E731  10 x hand command units
     return {
         "L_joints": a[:, SL["L_arm"]], "LH_joints": hand(a[:, SL["L_hand"]]),
         "R_joints": a[:, SL["R_arm"]], "RH_joints": hand(a[:, SL["R_hand"]]),

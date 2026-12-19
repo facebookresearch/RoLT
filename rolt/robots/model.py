@@ -62,8 +62,7 @@ def _language_model_pre_hook(module, args, kwargs):
 
 
 def _varlen_conv(inner):
-    """The Gated-DeltaNet short causal conv ignores sample boundaries: insert kernel-1 zeros between samples (exactly the
-    per-sample left padding of an unpacked batch), run ``inner``, drop the inserted positions."""
+    """Boundary-aware Gated-DeltaNet conv: kernel-1 zeros between packed samples, as with per-sample left padding."""
 
     def conv(hidden_states, weight, bias=None, activation=None, **kwargs):
         cu = kwargs.pop("cu_seq_lens_q", None)
@@ -75,7 +74,6 @@ def _varlen_conv(inner):
         seq = hidden_states.shape[-1]
         t = torch.arange(seq, device=hidden_states.device)
         idx = t + gap * torch.bucketize(t, cu[1:].to(t.device, t.dtype), right=True)
-        # index_copy / index_select: their backward is a plain scatter / gather (advanced indexing sorts)
         y = hidden_states.new_zeros(*hidden_states.shape[:-1], seq + gap * (cu.numel() - 2))
         y = y.index_copy(-1, idx, hidden_states)
         return inner(y, weight, bias, activation=activation, **kwargs).index_select(-1, idx)
@@ -85,8 +83,7 @@ def _varlen_conv(inner):
 
 
 def enable_packing(model) -> torch.utils.hooks.RemovableHandle:
-    """Run packed rows (rolt.robots.collator.pack_batch) as the padded batch would: flash-attention varlen through the
-    cu_seqlens injected into the language model only (the vision tower has its own), and a boundary-aware conv."""
+    """Runs packed rows (collator.pack_batch) like the padded batch: varlen flash attention, boundary-aware conv."""
     from transformers.models.qwen3_5 import modeling_qwen3_5 as M
 
     if not getattr(M.causal_conv1d_fn, "_rolt_varlen", False):
@@ -95,8 +92,7 @@ def enable_packing(model) -> torch.utils.hooks.RemovableHandle:
 
 
 def plan_loss(model, inputs: dict, num_items_in_batch=None) -> torch.Tensor:
-    """Causal-LM cross-entropy with the LM head applied only at supervised positions (same value as the full-logits
-    loss: sum over plan tokens / num_items_in_batch)."""
+    """Cross-entropy over plan tokens, with the LM head applied only at supervised positions."""
     from torch.distributed.tensor import DTensor
 
     inputs = dict(inputs)

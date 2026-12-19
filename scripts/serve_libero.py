@@ -5,13 +5,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""vLLM plan server for LIBERO evaluation: an in-process vLLM engine behind a Unix socket.
-
-Runs in the serving environment (vLLM); ``scripts/eval_libero.py`` starts it and talks to it from the simulator
-environment. Decoding is greedy, constrained to the plan grammar (and its continuation after a forced start), with the
-LM head pruned to the plan's tokens and CUDA graphs for the LLM prefill (not for the vision encoder). ``--draft`` adds DFlash
-speculative decoding with a draft trained for this checkpoint (15 tokens per step; greedy verification keeps the output
-the target model's own).
+"""vLLM plan server for LIBERO evaluation behind a Unix socket; started by ``scripts/eval_libero.py``.
 
     python scripts/serve_libero.py --model <checkpoint> --socket /tmp/rolt_libero.sock [--draft <dflash draft>]
 """
@@ -67,7 +61,6 @@ class Engine:
             mm_processor_cache_gb=0.0,
             max_num_seqs=16,
             seed=0,
-            # Prefill CUDA graphs up to 512 tokens; vision-encoder graphs only with --encoder_graphs.
             compilation_config={"max_cudagraph_capture_size": 512, **({"cudagraph_mm_encoder": True} if encoder_graphs else {})},
             **({"speculative_config": {"method": "dflash", "model": draft, "num_speculative_tokens": DRAFT_TOKENS}}
                if draft else {}),
@@ -98,9 +91,7 @@ class Engine:
         return [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(header["shapes"], blobs)]
 
     def generate(self, header: dict, blobs: list[bytes]) -> dict:
-        """A forced start (``prefix``) is appended after the assistant turn opener and the model continues it. The reply
-        also has the generation time, the time until the first new keyframe was complete, the token count and ``marks``
-        = [[seconds, characters so far], ...] as the text streamed."""
+        """The model continues ``prefix`` (forced start). ``marks``: [[seconds, characters so far], ...]."""
         t0 = time.perf_counter()
         imgs = self._images(header, blobs)
         prefix = header.get("prefix") or ""
@@ -122,7 +113,7 @@ class Engine:
                 text += out.outputs[0].text
                 tokens += len(out.outputs[0].token_ids)
                 marks.append([round(time.perf_counter() - t0, 4), len(text)])
-                # a keyframe is complete once the next "; " (or the end) follows it; the first new one is the 2nd "; "
+                # the first new keyframe is complete at the 2nd "; " (or the end)
                 if out.finished:
                     finish = out.outputs[0].finish_reason or ""
                 if first_kf is None and (text.count("; ") >= 2 or out.finished):
@@ -173,7 +164,7 @@ def main() -> None:
     p.add_argument("--gpu_mem", type=float, default=0.4)
     p.add_argument("--draft", default=None, help="DFlash draft trained for this checkpoint (speculative decoding)")
     p.add_argument("--encoder_graphs", action="store_true",
-                   help="CUDA graphs for the vision encoder (faster; vLLM 0.23 has shown rare runaway replies with them)")
+                   help="CUDA graphs for the vision encoder")
     args = p.parse_args()
     torch.set_num_threads(8)
     engine = Engine(args.model, args.gpu_mem, args.draft, args.encoder_graphs)

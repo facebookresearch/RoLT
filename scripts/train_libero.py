@@ -11,8 +11,7 @@
 
     torchrun --nproc-per-node 8 scripts/train_libero.py --config configs/libero/k0.yaml
 
-Keep the global batch (per_device_train_batch_size x GPUs x gradient_accumulation_steps = 384) when changing the GPU
-count. Any config key can be overridden on the command line, e.g. ``--root /data/libero --output_dir outputs/k0``.
+Keep the global batch at 384 when changing the GPU count. Config keys can be overridden on the command line.
 """
 
 from __future__ import annotations

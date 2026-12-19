@@ -7,18 +7,6 @@
 """Build the RoboTwin 2.0 training pack (joint space) from the StarVLA RoboTwin LeRobot release.
 
     python scripts/prepare_robotwin.py --src data/robotwin --out data/robotwin_pack
-
---src holds the LeRobot datasets as <src>/{Clean,Randomized}/<task>/{data,meta,videos}. Output (read by the training
-dataset; videos stay in --src):
-
-    meta.json      family, datasets [{name, root (relative to --src), chunks_size}], cameras, fps, spec, tasks, frames,
-                   episodes
-    episodes.npz   offset, length, ds_id, ep_index, task_id (int64, one row per episode)
-    L_joints.npy, R_joints.npy (N, 6) rad; L_grip.npy, R_grip.npy (N,) +1 closed / -1 open; float32, all episodes
-                   concatenated in dataset then episode order
-
-The recorded joint angles are the targets RoboTwin's take_action executes (state == previous command), so joint-space
-targets need no IK at execution.
 """
 
 import argparse
@@ -43,8 +31,7 @@ FIELDS = ["L_grip", "L_joints", "R_grip", "R_joints"]
 
 
 def read_episodes(root, columns, threads):
-    """[(episode_index, DataFrame)] of a LeRobot v2 dataset; parquet reads overlapped (network filesystems are
-    latency-bound)."""
+    """[(episode_index, DataFrame)] of a LeRobot v2 dataset, read in parallel."""
     paths = sorted(glob.glob(f"{root}/data/chunk-*/episode_*.parquet"))
     with ThreadPoolExecutor(threads) as pool:
         dfs = pool.map(lambda p: pd.read_parquet(p, columns=columns), paths)
@@ -78,7 +65,7 @@ def main():
     roots = [r for r in glob.glob(f"{src}/*/*") if os.path.isdir(f"{r}/data")]
     rel = {r: os.path.relpath(r, src) for r in roots}
     name = {r: "ROBOTWIN__" + rel[r].replace("/", "__") for r in roots}
-    # dataset order of the reference pack: sorted per-dataset shard file names "<name>__000.npz"
+    # dataset order: sorted by "<name>__000.npz"
     roots.sort(key=lambda r: f"{name[r]}__000.npz")
 
     datasets, tasks, task_id = [], [], {}

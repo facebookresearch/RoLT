@@ -4,18 +4,13 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Plan text for LIBERO: adaptive keyframes of the commanded end-effector path, in physical units.
-
-A plan made at frame t covers the next `horizon` control steps, relative to the commanded pose at t:
+"""Plan text: adaptive keyframes of the commanded end-effector path, relative to the commanded pose at plan time.
 
     open; 3 12 35 -4 8 0 0; 5 2 1 -58 0 0 0 close
 
-* The first word is the gripper command to hold from the start (``open`` / ``close``).
-* Each ``;``-separated keyframe is ``dt dx dy dz rx ry rz [open|close]``: ``dt`` control steps after the previous
-  keyframe; ``dx dy dz`` the position change from the start pose in millimetres and ``rx ry rz`` the rotation change
-  ``R R_start^-1`` as a rotation vector in degrees, both in the robot base frame, rounded to integers; an optional
-  trailing word switches the gripper at that keyframe.
-* Between keyframes the pose is interpolated linearly (slerp for rotation), one target per control step.
+Start gripper word, then ``;``-separated keyframes ``dt dx dy dz rx ry rz [open|close]``: dt in control steps after the
+previous keyframe, position change in mm and rotation change ``R R_start^-1`` as a rotation vector in degrees (base
+frame, integers), optional gripper switch. Poses are interpolated linearly (slerp for rotation) between keyframes.
 """
 
 from __future__ import annotations
@@ -30,7 +25,7 @@ OPEN, CLOSE = "open", "close"
 _GRIP_WORD = {-1: OPEN, 1: CLOSE}
 _WORD_GRIP = {OPEN: -1.0, CLOSE: 1.0}
 
-# Longest plan decode() builds: a runaway dt is well-formed text and would otherwise allocate a huge plan.
+# Cap on decoded plan length (a runaway dt is still well-formed text).
 MAX_PLAN_STEPS = 2000
 
 # robosuite OSC_POSE default output scaling: an action of 1.0 moves 0.05 m / rotates 0.5 rad per control step.
@@ -102,19 +97,15 @@ def encode(pos, rotvec, grip, t: int, tau: float, rot_per_mm: float, forced=()) 
 
 
 def forced_start_text(pos, rotvec, grip, tau: float, rot_per_mm: float) -> str:
-    """The K already-scheduled commands written as the beginning of a new plan. Rows 0..K of ``pos``/``rotvec`` are the
-    anchor pose and the targets of the K commands; ``grip[i]`` (i < K) is the gripper of command i. The last command's
-    gripper is repeated for row K, so the text ends right after the last keyframe's numbers and the model decides
-    whether the gripper switches there."""
+    """K committed commands as the start of a plan. Rows 0..K of ``pos``/``rotvec``: anchor and K targets; ``grip[i]``:
+    gripper of command i. The text ends after the last keyframe's numbers, leaving any gripper switch to the model."""
     g = np.asarray(grip, dtype=np.float64)
     g = np.concatenate([g[: len(pos) - 1], g[len(pos) - 2 : len(pos) - 1]])
     return encode(pos, rotvec, g, 0, tau, rot_per_mm)
 
 
 def plan_regex(horizon: int, after_forced_start: bool = False) -> str:
-    """Regex of a plan: '<open|close>' then '; '-separated keyframes 'dt v1..v6' (dt 1..horizon), each optionally
-    followed by ' open' / ' close'; at least one keyframe. ``after_forced_start``: the continuation of a forced start
-    that ends inside a keyframe (an optional gripper word, then at least one more keyframe)."""
+    """Regex of a plan (dt in 1..horizon); ``after_forced_start``: its continuation after a forced start."""
     num = "(0|-?[1-9][0-9]{0,3})"
     dt = "(" + "|".join(str(d) for d in range(int(horizon), 0, -1)) + ")"
     kf = f"{dt}( {num}){{6}}( (open|close))?"
@@ -137,9 +128,7 @@ _NUM = re.compile(r"^-?\d+$")
 
 
 def commanded_path(pos0, rotvec0, actions) -> tuple[np.ndarray, np.ndarray]:
-    """Integrate delta OSC commands into the commanded pose path starting at (pos0, rotvec0). Row t+1 is the target
-    after command t. The commands lead the achieved poses by the controller's tracking error, and contact tasks need
-    that lead, so plans are built from (and executed as) commands rather than achieved states."""
+    """Commanded pose path from (pos0, rotvec0), integrating delta OSC commands; row t+1 is the target of command t."""
     pos = [np.asarray(pos0, dtype=np.float64)]
     rot = [Rotation.from_rotvec(rotvec0)]
     for a in np.asarray(actions, dtype=np.float64)[:-1]:
@@ -209,11 +198,8 @@ def decode(text: str, pos_now, rotvec_now, grip_now: float) -> Plan:
 
 
 def hold_schedule(text: str, prefix_len: int, marks: list, first_step: int, n_steps: int, dt: float) -> list[int]:
-    """Real-time execution of a plan generated while the robot runs: the request is sent ``first_step`` control steps
-    (``dt`` seconds each) before plan step ``first_step`` is due, and step i can only run once the keyframe covering it
-    has streamed out. ``text`` is the full plan (forced start + generated), ``prefix_len`` the forced start's length,
-    ``marks`` the server's [[seconds, generated characters so far], ...]. -> hold steps to insert before each of the plan
-    steps first_step .. n_steps - 1 (one control step each)."""
+    """Hold steps before each plan step first_step..n_steps-1; a step runs only once its keyframe has streamed.
+    ``marks``: server [[seconds, generated chars], ...]; the request is sent ``first_step`` steps of ``dt`` s early."""
     ends, steps, pos = [], 0, 0
     chunks = text.split(";")
     for j, c in enumerate(chunks):

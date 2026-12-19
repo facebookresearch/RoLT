@@ -4,17 +4,8 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Muon for the transformer's 2-D weight matrices, AdamW for everything else.
-
-Moonlight variant (Liu et al. 2025): Nesterov momentum, the update orthogonalised by a quintic Newton-Schulz iteration
-(Jordan et al. 2024), then scaled by ``0.2 * sqrt(max(rows, cols))`` so its RMS matches a typical AdamW update and the
-AdamW learning rate and weight decay carry over. Embeddings, the LM head and every non-2-D parameter stay on AdamW.
-
-Under FSDP2 (rolt.robots.trainer) parameters and gradients are DTensors sharded on dim 0. Momentum is elementwise and
-stays sharded; Newton-Schulz needs whole matrices, so each matrix has one owner in the shard group: an ``all_to_all``
-sends the row slices to the owner, which orthogonalises and returns each rank its rows. The result equals single-process
-Muon on the full parameters.
-"""
+"""Muon (Moonlight variant) for 2-D weight matrices, AdamW for embeddings, the LM head and non-2-D parameters.
+Under FSDP2 each matrix is gathered on one owner rank via all_to_all; the result equals single-process Muon."""
 
 from __future__ import annotations
 
@@ -195,7 +186,7 @@ class Muon(torch.optim.Optimizer):
             if group["use_muon"]:
                 if isinstance(group["params"][0], DTensor):
                     self._muon_step_sharded(group, lr)
-                else:  # unsharded (single process): the same update
+                else:
                     for p in group["params"]:
                         if p.grad is not None:
                             p.add_(self._muon_update(p, group), alpha=-lr)

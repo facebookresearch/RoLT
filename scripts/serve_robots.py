@@ -4,20 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""vLLM plan server for the RoboTwin 2.0 and GR-1 checkpoints.
-
-Runs in the serving environment; the simulator clients (scripts/eval_robotwin.py, scripts/eval_gr1.py) connect over a
-Unix socket. Request: {"image_bytes": [raw RGB bytes], "shapes": [[h, w], ...], "instruction": str, "prefix"?: str};
-reply: (text, generated tokens, seconds of the batched call, marks = [[seconds, characters so far], ...] as the text
-streamed). Every request queued when a batch starts is generated together; ``--realtime`` generates one request at a time,
-so a request's times are its own (batch 1), as for a single robot. Decoding is greedy under the plan grammar (after a
-forced start "prefix": whole keyframes only). Engine settings
-follow the reported runs per benchmark: RoboTwin with the LM head pruned to the plan alphabet, LLM CUDA graphs up to 2048
-tokens and 3 concurrent sequences; GR-1 with vLLM's default LM head and graphs and 32 concurrent sequences. ``--draft`` adds
-DFlash speculative decoding (15 tokens per step) with a draft trained for this checkpoint, plus the settings DFlash needs
-(FlashAttention 2, or FlashAttention 3 without its ahead-of-time scheduler with ``--fa3_no_aot``; Triton linear-attention
-prefill; prefix caching off: FA3's ahead-of-time scheduler breaks DFlash verification and prefix caching with the plan
-grammar corrupts some continuations).
+"""vLLM plan server (greedy decoding under the plan grammar) for the RoboTwin 2.0 and GR-1 checkpoints.
 
   python scripts/serve_robots.py --ckpt <checkpoint> --socket /tmp/rolt.sock [--draft <dflash draft>]
 """
@@ -33,7 +20,7 @@ import time
 from multiprocessing.connection import Listener
 from pathlib import Path
 
-# in-process engine: the LM-head patch must apply to the process that runs the model
+# in-process engine, so the LM-head patch applies to the model
 os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -66,13 +53,12 @@ def main() -> int:
                     help="max concurrent sequences (vLLM max_num_seqs); default RoboTwin 3, GR-1 32")
     ap.add_argument("--gpu_mem", type=float, default=0.6, help="vLLM gpu_memory_utilization")
     ap.add_argument("--draft", default=None, help="DFlash draft trained for --ckpt (speculative decoding)")
-    ap.add_argument("--realtime", action="store_true", help="one request at a time (batch-1 latency, for real-time evals)")
+    ap.add_argument("--realtime", action="store_true", help="one request at a time (batch-1 latency)")
     ap.add_argument("--prune_lm_head", action="store_true", help="GR-1: logits only for the plan tokens (RoboTwin always)")
     ap.add_argument("--fa3_no_aot", action="store_true",
-                    help="with --draft: keep vLLM's default attention (FlashAttention 3 on H100) and turn off its "
-                         "ahead-of-time scheduling, which breaks DFlash verification, instead of switching to FA2")
+                    help="with --draft: keep FlashAttention 3 with ahead-of-time scheduling off instead of FA2")
     ap.add_argument("--encoder_graphs", action="store_true",
-                    help="CUDA graphs for the vision encoder (faster; vLLM 0.23 has shown rare runaway replies with them)")
+                    help="CUDA graphs for the vision encoder (may cause rare runaway replies)")
     a = ap.parse_args()
     emb = embodiments.from_checkpoint(a.ckpt)
     n_images = len(emb.cameras) * emb.history
@@ -117,7 +103,7 @@ def main() -> int:
                             structured_outputs=StructuredOutputsParams(regex=whole))  # fmt: skip
     params_cont = params.clone()
     params_cont.structured_outputs = StructuredOutputsParams(regex=f"{kf}(; {kf})*")
-    # warm up both grammars before reporting ready (the first request compiles them and the kernels, ~1.5 min)
+    # compile both grammars and the kernels before reporting ready
     blank = [Image.new("RGB", (emb.img_size, emb.img_size)) for _ in range(n_images)]
     warm = {"prompt": chat_prompt(processor, emb.system_prompt, "warm up", n_images),
             "multi_modal_data": {"image": blank if n_images > 1 else blank[0]}}  # fmt: skip
@@ -153,7 +139,7 @@ def main() -> int:
     print(f"[serve_robots] {a.ckpt} ({emb.name}): {n_images} images, ready on {a.socket}", flush=True)
     while True:
         batch = [requests.get()]
-        if batch[0][0].get("op") == "prefetch":  # encode a future history frame now (vLLM keeps it in its encoder cache)
+        if batch[0][0].get("op") == "prefetch":  # fills vLLM's encoder cache
             m, slot, done = batch[0]
             ims = [Image.frombytes("RGB", (w, h), b) for (h, w), b in zip(m["shapes"], m["image_bytes"])]
             llm.generate([{"prompt": chat_prompt(processor, emb.system_prompt, "", len(ims)),
@@ -193,7 +179,7 @@ def main() -> int:
                     finish[o.request_id] = o.outputs[0].finish_reason or ""
         dt = time.perf_counter() - t0
         for (_, slot, done), r in zip(batch, rids):
-            if finish[r] == "length":  # a reply that ran to the token limit (runaway plan)
+            if finish[r] == "length":  # runaway plan
                 print(f"[serve_robots] runaway reply ({ntok[r]} tokens): {texts[r][:80]!r}", flush=True)
             slot["out"] = (texts[r], ntok[r], dt, marks[r], finish[r])
             done.set()

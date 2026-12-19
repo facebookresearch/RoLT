@@ -4,7 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""The two robots: plan layout, data rates, image history and the system prompt the released checkpoints were trained on."""
+"""Embodiment settings: plan layout, data rates, image history and system prompts."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ EMBODIMENTS = {e.name: e for e in (ROBOTWIN, GR1)}
 
 
 def stats(emb: Embodiment) -> dict:
-    """dataset_stats.json written next to every checkpoint; the evaluators read it."""
+    """Contents of the dataset_stats.json saved with each checkpoint."""
     return {
         "embodiment": emb.name,
         "horizon": emb.horizon,

@@ -4,12 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""RoLT plan text for joint-space robots: keyframe encoder, parser, decoders and the generation grammar.
-
-A plan is the initial gripper / hand-level words, then keyframes ``dt | block | block ...`` separated by ``; ``, one block
-per part: integer joint angles in degrees (``=`` when unchanged since the previous keyframe), a gripper part may end with
-``open`` / ``close`` where it switches, and a level part is ``=`` or a level word.
-"""
+"""RoLT plan text for joint-space robots: keyframe encoder, parser, decoders and the generation grammar."""
 
 from __future__ import annotations
 
@@ -54,8 +49,7 @@ def _switches(sig: dict, T: int) -> set[int]:
 
 
 def keyframes(sig: dict, tau: float, forced: tuple = ()) -> list[int]:
-    """Ramer-Douglas-Peucker keyframes on one timeline shared by all parts (error = max over joints, in units of
-    tau * 0.5 degrees), always keeping the first and last step, every gripper / level switch and ``forced``."""
+    """RDP keyframes shared by all parts (tolerance tau * 0.5 deg), keeping both ends, every switch and ``forced``."""
     T = len(next(iter(sig.values())))
     cuts = sorted({0, T - 1, *[s for s in _switches(sig, T) if 0 < s < T - 1], *[int(f) for f in forced if 0 < f < T - 1]})
     keep = set(cuts)
@@ -189,8 +183,7 @@ def _rows(body: str, spec: list[dict], start: dict, horizon: int) -> np.ndarray:
 
 
 def rows(body: str, spec: list[dict], start: dict, horizon: int) -> np.ndarray:
-    """Plan -> (horizon, dim) per-step values of steps 1..horizon in spec column order: joints linearly interpolated
-    between keyframes from ``start`` (degrees), words held between switches, the last keyframe held past the plan end."""
+    """Plan -> (horizon, dim) values of steps 1..horizon in spec column order; the last keyframe holds past the end."""
     return _longest_prefix(body, lambda b: _rows(b, spec, start, horizon))
 
 
@@ -219,14 +212,12 @@ def _decode(body: str, spec: list[dict], anchors: dict) -> dict:
 
 
 def decode(body: str, spec: list[dict], anchors: dict) -> dict:
-    """Plan -> {part: {"joints": (n, d) rad, "level": (n,)}} for steps 1..n (n = the plan's length), joints anchored at
-    ``anchors[part]["joints"]`` (rad)."""
+    """Plan -> {part: {"joints": (n, d) rad, "level": (n,)}} for steps 1..n, anchored at ``anchors`` (rad)."""
     return _longest_prefix(body, lambda b: _decode(b, spec, anchors))
 
 
 def grammar(spec: list[dict], n_joints: dict[str, int], horizon: int) -> tuple[str, str]:
-    """(regex of a whole plan, regex of one keyframe) for constrained decoding: dt in 1..horizon, one block per part,
-    at least one keyframe, so no empty plan and no plan cut off inside a keyframe."""
+    """(regex of a whole plan, regex of one keyframe) for constrained decoding."""
     num = r"(0|-?[1-9][0-9]{0,3})"
     grip, level = "(open|close)", "(open|close|idle)"
     blocks = []
@@ -243,11 +234,8 @@ def grammar(spec: list[dict], n_joints: dict[str, int], horizon: int) -> tuple[s
 
 
 def hold_schedule(text: str, prefix_len: int, marks: list, first_step: int, n_steps: int, dt: float) -> list[int]:
-    """Real-time execution of a plan generated while the robot runs: the request is sent ``first_step`` control steps
-    (``dt`` seconds each) before plan step ``first_step`` is due, and step i can only run once the keyframe covering it
-    has streamed out. ``text`` is the full plan (forced start + generated), ``prefix_len`` the forced start's length,
-    ``marks`` the server's [[seconds, generated characters so far], ...]. -> hold steps to insert before each of the plan
-    steps first_step .. n_steps - 1 (one control step each)."""
+    """Hold steps before each plan step first_step..n_steps-1 until its keyframe has streamed.
+    ``text``: forced start + generated; ``marks``: [[seconds, generated chars], ...]; ``dt``: seconds per step."""
     ends, steps, pos = [], 0, 0
     chunks = text.split(";")
     for j, c in enumerate(chunks):

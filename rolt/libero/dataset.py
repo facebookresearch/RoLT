@@ -31,8 +31,7 @@ CAMERAS = ("image", "wrist_image")
 
 
 def color_jitter(rgb: np.ndarray, brightness: float, contrast: float, saturation: float, hue: float) -> np.ndarray:
-    """(history, cams, H, W, 3) float in [0, 255] -> uint8. One ColorJitter for the whole stack: every frame and camera
-    of a sample gets the same jitter parameters and op order."""
+    """(history, cams, H, W, 3) float in [0, 255] -> uint8, same jitter for every frame and camera."""
     tensor = rearrange(torch.from_numpy(np.ascontiguousarray(rgb)), "... h w c -> ... c h w").contiguous()
     tensor = tensor.float() / 255.0
     tensor = ColorJitter(brightness=brightness, contrast=contrast, saturation=saturation, hue=hue)(tensor)
@@ -41,8 +40,7 @@ def color_jitter(rgb: np.ndarray, brightness: float, contrast: float, saturation
 
 
 class LiberoDataset(Dataset):
-    """Each item: ``messages`` (system, user with 2 cameras x ``history`` images, assistant plan), ``images``,
-    ``target`` (the plan text) and, for forced-start samples, ``prefix`` (the loss-masked start of the target)."""
+    """Items: ``messages``, ``images``, ``target`` (plan text) and, with a forced start, ``prefix`` (loss-masked)."""
 
     def __init__(
         self,
@@ -80,7 +78,7 @@ class LiberoDataset(Dataset):
 
     @staticmethod
     def _load_commands(root: str) -> dict[int, np.ndarray]:
-        """Every episode's delta commands, read once: a plan target needs future commands beyond LeRobot's window."""
+        """Delta commands of every episode (plan targets need commands beyond LeRobot's window)."""
         out = {}
         for path in sorted(Path(root).glob("data/chunk-*/episode_*.parquet")):
             df = pd.read_parquet(path, columns=["episode_index", "actions"])
@@ -90,12 +88,11 @@ class LiberoDataset(Dataset):
         return out
 
     def _plan_text(self, sample: dict, k: int) -> tuple[str | None, str]:
-        """(forced start or None, target) for the plan at frame t whose first ``k`` commands are given: a keyframe is
-        forced at k so the target begins exactly with the forced-start text the evaluator writes at plan-ahead time."""
+        """(forced start or None, target) at frame t; a keyframe is forced at ``k`` so the target starts with it."""
         actions = self.commands[int(sample["episode_index"])]
         grip = np.where(actions[:, -1] > 0, 1.0, -1.0)
         t = int(sample["frame_index"])
-        # encode() is relative to its start frame, so only the path's shape matters: integrate from zero.
+        # encode() is relative to its start frame, so integrate from zero.
         pos, rotvec = plan_codec.commanded_path(np.zeros(3), np.zeros(3), actions)
         end = t + self.plan_horizon + 1
         pos, rotvec, grip = pos[:end], rotvec[:end], grip[:end]

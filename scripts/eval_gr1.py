@@ -4,22 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""RoboCasa GR-1 tabletop evaluation, StarVLA protocol: 24 tasks x 50 episodes, 720-step episodes, 12 of the 16 plan
-steps executed per request, fixed scene sets.
+"""RoboCasa GR-1 tabletop evaluation with StarVLA's client (24 tasks x 50 episodes); a rerun skips finished chunks.
 
-Needs a running scripts/serve_robots.py (``--socket``) and a StarVLA checkout (``--starvla_root`` or ``$STARVLA_ROOT``)
-whose RoboCasa GR-1 client (examples/Robocasa_tabletop/eval_files) runs the simulator unchanged. Three inputs are added
-to StarVLA's client: the history frames (``video_delta_indices``; with plan-ahead K every frame of the last K + 4 steps
-and the state K steps ago), the native 256 x 256 frames, and the episode boundaries. The policy (rolt.robots.policy
-.GR1Policy) runs inside each client process instead of behind StarVLA's websocket server; the plans come from the
-shared plan server, which batches the concurrent clients.
-
-Each task's episodes run in client processes of 10 episodes (``--num_workers`` at once). Results: chunks/<task>__c<k>
-.json, tasks/<task>.json (per-episode success), summary.json; a rerun skips finished chunks and tasks.
-
-  python scripts/eval_gr1.py --socket /tmp/rolt_gr1.sock --scene_seed 0 --out_dir outputs/gr1_k0_s0
-  python scripts/eval_gr1.py --socket /tmp/rolt_gr1.sock --scene_seed 0 --out_dir outputs/gr1_k5_s0 \
-      --plan_ahead 5 --forced_start
+  python scripts/eval_gr1.py --socket /tmp/rolt_gr1.sock --out_dir outputs/gr1_eval [--plan_ahead 5 --forced_start]
 """
 
 from __future__ import annotations
@@ -68,12 +55,7 @@ def env_id(task: str) -> str:
 
 
 class SceneSeeder:
-    """A deterministic scene per (scene_seed, task, episode index), applied before every reset.
-
-    RoboCasa samples layouts, textures and objects from the env's own generator (env.rng), and several fixtures /
-    samplers create unseeded np.random.default_rng() generators; the gym reset seed controls neither. Small placement
-    offsets remain between processes.
-    """
+    """Deterministic scene per (scene_seed, task, episode): seeds env.rng and unseeded np.random.default_rng() calls."""
 
     def __init__(self, scene_seed: int, env_name: str, episode_offset: int) -> None:
         self.base = scene_seed * 1_000_003 + (zlib.crc32(env_name.encode()) % 100_003) * 1_009
@@ -104,8 +86,7 @@ class SceneSeeder:
 
 
 def history_indices(plan_ahead: int) -> tuple[np.ndarray, np.ndarray]:
-    """StarVLA multistep-wrapper (video, state) delta indices. Plan-ahead: every frame of the window, since the policy
-    picks the frames K + i * stride steps back, and the state rows K steps ago and now."""
+    """StarVLA multistep-wrapper (video, state) delta indices; with plan-ahead, every frame of the window."""
     hist, stride, K = GR1.history, GR1.history_stride, plan_ahead
     if K:
         return np.arange(-(K + (hist - 1) * stride), 1), np.array([-K, 0])
@@ -135,7 +116,7 @@ def run_client(a) -> int:
 
     MultiStepWrapper.reset = reset
     policy = GR1Policy(a.socket, a.plan_ahead, a.forced_start, N_ACTION_STEPS, a.plan_log, a.realtime, a.prefetch_history)
-    if a.realtime:  # chunks grow by their hold steps, which do not count toward the episode's step limit
+    if a.realtime:  # hold steps extend the chunk and do not count toward the step limit
         orig_step = MultiStepWrapper.step
 
         def step(self, action):
@@ -172,7 +153,7 @@ def run_client(a) -> int:
     t0 = time.time()
     _, successes = SE.run_evaluation(env_name=env_name, model=model, video_dir=None, n_episodes=a.num_episodes,
                                      n_envs=1, n_action_steps=N_ACTION_STEPS, max_episode_steps=MAX_EPISODE_STEPS)  # fmt: skip
-    # resets: the initial one, one per finished episode (autoreset) and run_simulation's final cleanup
+    # resets: the initial one, one per finished episode and a final cleanup
     with open(a.result_json, "w") as f:
         json.dump({"successes": [bool(s) for s in successes[: a.num_episodes]],
                    "episode_seconds": np.diff(resets).round(1).tolist()[: a.num_episodes],
@@ -274,11 +255,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True, help="Unix socket of scripts/serve_robots.py")
     ap.add_argument("--starvla_root", default=os.environ.get("STARVLA_ROOT", ""))
-    ap.add_argument("--plan_ahead", type=int, default=0, help="K (K=5 model: 5)")
+    ap.add_argument("--plan_ahead", type=int, default=0, help="K: request the next plan K steps early")
     ap.add_argument("--forced_start", action="store_true")
     ap.add_argument("--realtime", action="store_true", help="robot keeps running during generation; report control rate")
     ap.add_argument("--prefetch_history", action="store_true", help="have the server encode the history frame early")
-    ap.add_argument("--scene_seed", type=int, default=0, help="fixed scene set (reported: mean over 0, 1, 2)")
+    ap.add_argument("--scene_seed", type=int, default=0, help="fixed scene set")
     ap.add_argument("--tasks", default="", help="colon-separated subset (default: all 24)")
     ap.add_argument("--num_episodes", type=int, default=50, help="episodes per task")
     ap.add_argument("--num_workers", type=int, default=24, help="concurrent simulator processes")

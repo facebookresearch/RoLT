@@ -69,7 +69,7 @@ class Collator:
                 raise RuntimeError(f"prompt length {prompt_len} for sample {i}")
             labels[i, :prompt_len] = -100
             if ex.get("prefix"):
-                # forced start: given at inference (appended after the assistant opener), not a target
+                # the forced start is given at inference, not a target
                 labels[i, prompt_len : prompt_len + min(self._n_tokens(ex["prefix"]), n_target)] = -100
         labels[batch["attention_mask"] == 0] = -100
         batch["labels"] = labels

@@ -12,9 +12,7 @@
     torchrun --nnodes 2 --nproc-per-node 4 scripts/train_robots.py --config configs/robotwin/k0.yaml
     torchrun --nproc-per-node 4 scripts/train_robots.py --config configs/gr1/k0.yaml
 
-Keep the global batch (per_device_train_batch_size x GPUs x gradient_accumulation_steps = 64 for RoboTwin, 256 for
-GR-1) when changing the GPU count. Any config key can be overridden on the command line, e.g.
-``--pack_dir data/robotwin_pack --video_root data/robotwin --output_dir outputs/robotwin_k0``.
+Keep the global batch (64 for RoboTwin, 256 for GR-1) when changing the GPU count.
 """
 
 from __future__ import annotations

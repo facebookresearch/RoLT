@@ -4,9 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Unix-socket link between the LIBERO evaluator (simulator env) and the vLLM server (serving env); stdlib only.
+"""Unix-socket link between the LIBERO evaluator and the vLLM server (stdlib only).
 
-Wire format: 8-byte big-endian header length, a UTF-8 JSON header (with ``blob_sizes``), then raw byte blobs.
+Wire format: 8-byte big-endian header length, UTF-8 JSON header (with ``blob_sizes``), raw byte blobs.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def recv_msg(sock: socket.socket) -> tuple[dict, list[bytes]]:
 
 
 class PlanClient:
-    """Client side: one plan request per call (raw RGB images + instruction [+ forced start])."""
+    """One plan request per call: raw RGB images, instruction and optional forced start."""
 
     def __init__(self, path: str) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -59,8 +59,7 @@ class PlanClient:
         return recv_msg(self.sock)[0]
 
     def plan(self, images, instruction: str, prefix: str = "") -> str:
-        """The plan text, including ``prefix`` (which the model continues). Each call's server-side timing is appended
-        to ``timings``."""
+        """Plan text including ``prefix``; appends the call's timing to ``timings``."""
         t0 = time.perf_counter()
         reply = self._call({"op": "generate", "instruction": instruction, "prefix": prefix}, images)
         self.timings.append({"round_trip_s": time.perf_counter() - t0, "seconds": reply["seconds"],
@@ -70,7 +69,7 @@ class PlanClient:
         return prefix + reply["text"]
 
     def prefetch(self, images) -> None:
-        """Encode images that will be history frames of a later request, so that request reuses their encoder output."""
+        """Encode future history frames so a later request reuses their encoder output."""
         self._call({"op": "prefetch"}, images)
 
     def shutdown(self) -> None:

@@ -89,9 +89,7 @@ class RoltTrainer(SFTTrainer):
         return self.optimizer
 
     def _load_optimizer_and_scheduler(self, checkpoint):
-        """Checkpoints are weights-only (``save_only_model``), so the stock Trainer would restart the LR schedule at
-        step 0 on resume. Advance it to the resumed step instead and, since the optimizer moments are gone, ramp the
-        LR in linearly over RESUME_REWARMUP_STEPS steps."""
+        """Weights-only checkpoints: advance the LR schedule to the resumed step, then re-warm it linearly."""
         super()._load_optimizer_and_scheduler(checkpoint)
         if checkpoint is None or os.path.isfile(os.path.join(checkpoint, "scheduler.pt")):
             return

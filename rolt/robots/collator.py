@@ -35,8 +35,7 @@ def assistant_suffix_len(processor: Any) -> int:
 
 @dataclass
 class Collator:
-    """Right-padded batch with labels on the plan tokens only (the forced start, if any, is not a target), then packed
-    into one row: per-sample positions restart at 0 and each sample's first label is masked."""
+    """Labels the plan tokens only (not the forced start), then packs the right-padded batch into one row."""
 
     processor: Any
     spatial_merge_size: int = 2
