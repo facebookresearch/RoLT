@@ -53,9 +53,7 @@ bash scripts/eval.sh  gr1
 
 ## License
 
-RoLT is CC BY-NC 4.0 licensed, as found in the [LICENSE](LICENSE) file. Parts of the code derive from
-[VLA-0](https://github.com/NVlabs/vla0) and [vla0-trl](https://github.com/MilkClouds/vla0-trl), also CC BY-NC 4.0;
-see [NOTICE](NOTICE).
+RoLT is CC BY-NC 4.0 licensed, as found in the [LICENSE](LICENSE) file.
 
 ## Citation
 

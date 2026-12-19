@@ -5,7 +5,8 @@
 # LICENSE file in the root directory of this source tree.
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
+# Derived from NVlabs VLA-0 (https://github.com/NVlabs/vla0), CC BY-NC 4.0.
+# Derived from vla0-trl (https://github.com/MilkClouds/vla0-trl), CC BY-NC 4.0.
 """LIBERO (LeRobot format) as chat samples whose answer is a plan for the next `horizon` control steps."""
 
 from __future__ import annotations

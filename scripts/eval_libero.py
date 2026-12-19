@@ -6,7 +6,7 @@
 # LICENSE file in the root directory of this source tree.
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
+# Derived from NVlabs VLA-0 (https://github.com/NVlabs/vla0), CC BY-NC 4.0.
 """Evaluate a RoLT checkpoint on LIBERO (4 suites x 10 tasks x 50 initial states); starts ``scripts/serve_libero.py``.
 
     python scripts/eval_libero.py --model <ckpt> --server_python <serve-venv>/bin/python                # K=0

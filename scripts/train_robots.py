@@ -6,7 +6,7 @@
 # LICENSE file in the root directory of this source tree.
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
+# Derived from NVlabs VLA-0 (https://github.com/NVlabs/vla0), CC BY-NC 4.0.
 """Train RoLT on RoboTwin 2.0 or RoboCasa GR-1.
 
     torchrun --nnodes 2 --nproc-per-node 4 scripts/train_robots.py --config configs/robotwin/k0.yaml

@@ -5,7 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 #
 # Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# Derived from NVlabs VLA-0 (CC BY-NC 4.0); see NOTICE.
+# Derived from NVlabs VLA-0 (https://github.com/NVlabs/vla0), CC BY-NC 4.0.
 """Batch collation: chat-formatted samples -> one packed row of tokens with only the plan supervised."""
 
 from __future__ import annotations
