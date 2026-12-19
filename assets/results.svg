@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="240" viewBox="0 0 880 240" role="img" aria-label="Outperforms VLAs with larger training budgets. Max control rate (15–20 Hz) on 3 benchmarks / robots. Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="156" viewBox="0 0 880 156" role="img" aria-label="Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
 <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
-<circle cx="168" cy="24" r="4" fill="#2a78d6"/>
-<text x="184" y="31" font-size="20" font-weight="600" fill="#1f2328">Outperforms VLAs with larger training budgets</text>
-<circle cx="168" cy="58" r="4" fill="#2a78d6"/>
-<text x="184" y="65" font-size="20" font-weight="600" fill="#1f2328">Max control rate (15–20 Hz) on 3 benchmarks / robots</text>
-<g transform="translate(0 84)">
+<g transform="translate(0 0)">
 <rect x="4.0" y="4" width="280.0" height="148" rx="14" fill="#ffffff" stroke="#d0d7de"/>
 <rect x="28.0" y="30" width="4" height="16" rx="2" fill="#2a78d6"/>
 <text x="40.0" y="43" font-size="15" font-weight="600" fill="#59636e">LIBERO</text>

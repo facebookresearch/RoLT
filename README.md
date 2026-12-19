@@ -26,7 +26,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
-    <img src="assets/results.svg" width="880" alt="Outperforms VLAs with larger training budgets. Max control rate (15–20 Hz) on 3 benchmarks / robots. Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
+    <img src="assets/results.svg" width="880" alt="Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
   </picture>
 </p>
 
