@@ -1,4 +1,4 @@
-# Training (python 3.10). Versions used for the released checkpoints.
+# Training (Python 3.10); the versions that trained the released checkpoints
 torch==2.6.0
 torchvision==0.21.0
 transformers==5.18.0
@@ -14,7 +14,7 @@ pillow
 tensorboard
 # LIBERO data reader
 lerobot==0.3.3
-# RoboTwin 2.0 / GR-1 (rolt.robots): packed flash-attention training, raw LeRobot mp4 decoding
+# RoboTwin 2.0 / GR-1
 flash-attn==2.7.4.post1
 av==17.1.0
 pyyaml

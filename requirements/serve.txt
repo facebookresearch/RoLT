@@ -1,4 +1,4 @@
-# vLLM serving for evaluation (python 3.12; its own environment: newer torch than training).
+# vLLM plan server (Python 3.12)
 vllm==0.23.0
 transformers==5.14.1
 pillow

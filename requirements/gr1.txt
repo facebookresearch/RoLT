@@ -1,5 +1,4 @@
-# GR-1 simulator side of evaluation (python 3.10); robosuite v1.5.1 and robocasa-gr1-tabletop-tasks @ 4840e67 are
-# installed from git, see docs/gr1.md
+# GR-1 simulator (Python 3.10); robosuite and robocasa-gr1-tabletop-tasks come from git (scripts/setup.sh)
 mujoco==3.2.6
 gymnasium==1.3.0
 numpy==1.26.4
