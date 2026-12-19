@@ -23,12 +23,10 @@
 
 </div>
 
-<h3 align="center">Outperforms VLAs with the same backbone<br>at max control rate (15–20 Hz) on 3 benchmarks / robots</h3>
-
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
-    <img src="assets/results.svg" width="880" alt="Real-time success rates: LIBERO 98.5%, RoboTwin 2.0 88.5%, RoboCasa GR-1 59.9%">
+    <img src="assets/results.svg" width="880" alt="Outperforms VLAs with the same backbone. Max control rate (15–20 Hz) on 3 benchmarks / robots. Success rates: LIBERO 99.1%, RoboTwin 2.0 88.9%, RoboCasa GR-1 61.0%">
   </picture>
 </p>
 
