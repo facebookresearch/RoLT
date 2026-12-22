@@ -1,7 +1,7 @@
 # Training (Python 3.10); the versions that trained the released checkpoints
 torch==2.6.0
 torchvision==0.21.0
-transformers==5.18.0
+transformers==5.25.0
 trl==0.29.1
 accelerate==1.5.2
 datasets==3.6.0
